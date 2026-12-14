@@ -191,44 +191,47 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                   if (index == provider.logs.length) {
                     // === Footer: Add Button ===
                     // Not wrapped in ReorderableDragStartListener -> Not Draggable
-                    return Container(
+                    return Opacity(
                       key: const ValueKey('add_button_footer'),
-                      margin: const EdgeInsets.only(top: 8, bottom: 20),
-                      alignment: Alignment.center,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          onTap: () => _openEditor(null),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: BackdropFilter(
-                              filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.2)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.add_circle,
-                                        size: 16,
-                                        color: Colors.white
-                                            .withValues(alpha: 0.9)),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      AppStrings.get(context, 'addLog'),
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13),
-                                    ),
-                                  ],
+                      opacity: provider.controlOpacity,
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 8, bottom: 20),
+                        alignment: Alignment.center,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () => _openEditor(null),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.2)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.add_circle,
+                                          size: 16,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.9)),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        AppStrings.get(context, 'addLog'),
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -248,6 +251,8 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                         log: log,
                         noteOpacity: provider.noteBgOpacity,
                         fontSize: provider.fontSize,
+                        textOpacity: provider.textOpacity,
+                        controlOpacity: provider.controlOpacity,
                         onEdit: (l) {
                           final box = ctx.findRenderObject() as RenderBox?;
                           if (box == null || !box.hasSize) {

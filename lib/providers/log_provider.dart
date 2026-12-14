@@ -55,6 +55,7 @@ class LogProvider extends ChangeNotifier {
         box.get('useBackgroundImage', defaultValue: _backgroundImage != null);
     _borderRadius = _readDouble('borderRadius', 12.0);
     _noteBgOpacity = _readDouble('noteBgOpacity', 0.5);
+    _textOpacity = _readDouble('textOpacity', 1.0);
     _noteBgColor =
         box.get('noteBgColor', defaultValue: Colors.black.toARGB32());
 
@@ -217,6 +218,15 @@ class LogProvider extends ChangeNotifier {
   void setNoteBgColor(int v) {
     _noteBgColor = v;
     box.put('noteBgColor', v);
+    notifyListeners();
+  }
+
+  /// 便签文字（含标签徽标）的不透明度
+  double _textOpacity = 1.0;
+  double get textOpacity => _textOpacity;
+  void setTextOpacity(double v) {
+    _textOpacity = v.clamp(0.0, 1.0);
+    box.put('textOpacity', _textOpacity);
     notifyListeners();
   }
 

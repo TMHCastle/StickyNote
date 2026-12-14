@@ -225,46 +225,61 @@ class _LogEditorPopupState extends State<LogEditorPopup> {
             const SizedBox(height: 20),
 
             // Actions
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () {
-                  final text = _controller.text.trim();
-                  if (text.isEmpty) return;
+            Row(
+              children: [
+                if (widget.log != null) ...[
+                  IconButton(
+                    onPressed: () => _confirmDelete(provider),
+                    icon: const Icon(Icons.delete_outline,
+                        color: Colors.redAccent),
+                    tooltip: AppStrings.get(context, 'delete'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final text = _controller.text.trim();
+                        if (text.isEmpty) return;
 
-                  if (widget.log == null) {
-                    provider.addLog(text,
-                        category: effectiveCategory,
-                        color: _color?.toARGB32(),
-                        backgroundColor: _bgColor?.toARGB32());
-                  } else {
-                    provider.updateLog(widget.log!.copyWith(
-                      title: text,
-                      category: effectiveCategory,
-                      color: _color?.toARGB32(),
-                      backgroundColor: _bgColor?.toARGB32(),
-                      // 关键：copyWith 的 `x ?? this.x` 无法把颜色清成 null，
-                      // 必须显式告知"我要清空"，否则点「重置」后保存等于没点
-                      clearColor: _color == null,
-                      clearBackgroundColor: _bgColor == null,
-                    ));
-                  }
-                  widget.onClose();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueAccent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  elevation: 0,
+                        if (widget.log == null) {
+                          provider.addLog(text,
+                              category: effectiveCategory,
+                              color: _color?.toARGB32(),
+                              backgroundColor: _bgColor?.toARGB32());
+                        } else {
+                          provider.updateLog(widget.log!.copyWith(
+                            title: text,
+                            category: effectiveCategory,
+                            color: _color?.toARGB32(),
+                            backgroundColor: _bgColor?.toARGB32(),
+                            // 关键：copyWith 的 `x ?? this.x` 无法把颜色清成 null，
+                            // 必须显式告知"我要清空"，否则点「重置」后保存等于没点
+                            clearColor: _color == null,
+                            clearBackgroundColor: _bgColor == null,
+                          ));
+                        }
+                        widget.onClose();
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blueAccent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        elevation: 0,
+                      ),
+                      child: Text(
+                          widget.log == null
+                              ? AppStrings.get(context, 'add')
+                              : AppStrings.get(context, 'edit'),
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
                 ),
-                child: Text(
-                    widget.log == null
-                        ? AppStrings.get(context, 'add')
-                        : AppStrings.get(context, 'edit'),
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-              ),
+              ],
             ),
           ],
         ),
@@ -333,6 +348,38 @@ class _LogEditorPopupState extends State<LogEditorPopup> {
               Navigator.pop(ctx);
             },
             child: Text(AppStrings.get(context, 'add')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 删除当前便签（二次确认）。上游 0.1.2.3 的功能，合并时保留。
+  void _confirmDelete(LogProvider provider) {
+    final log = widget.log;
+    if (log == null) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        title: Text(AppStrings.get(context, 'delete'),
+            style: const TextStyle(color: Colors.white)),
+        content: Text(AppStrings.get(context, 'deleteLogConfirm'),
+            style: const TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(AppStrings.get(context, 'cancel'),
+                style: const TextStyle(color: Colors.grey)),
+          ),
+          TextButton(
+            onPressed: () {
+              provider.removeLog(log.id);
+              Navigator.of(ctx).pop();
+              widget.onClose();
+            },
+            child: Text(AppStrings.get(context, 'confirm'),
+                style: const TextStyle(color: Colors.red)),
           ),
         ],
       ),
