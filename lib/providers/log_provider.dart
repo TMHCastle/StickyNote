@@ -465,7 +465,7 @@ class LogProvider extends ChangeNotifier {
     _locked = value;
     await _applyMouseIgnoring();
     // Update Tray
-    await updateTrayMenu(_locked);
+    await updateTrayMenu(_locked, locale: _locale);
     notifyListeners();
   }
 
@@ -504,6 +504,8 @@ class LogProvider extends ChangeNotifier {
     if (_locale != v) {
       _locale = v;
       box.put('locale', v);
+      // 托盘菜单是 widget 树之外构建的，语言变了要主动刷一次
+      updateTrayMenu(_locked, locale: v);
       notifyListeners();
     }
   }
