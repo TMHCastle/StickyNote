@@ -1,16 +1,18 @@
 import 'dart:io';
-import '../widgets/custom_reorderable_listener.dart';
-import 'dart:ui'; 
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
-import '../providers/log_provider.dart';
-import '../widgets/log_item_widget.dart';
-import '../utils/app_strings.dart';
-import '../services/mouse_polling_service.dart';
-import '../widgets/settings_popup.dart';
-import '../widgets/log_editor_popup.dart';
+
 import '../models/log_entry.dart';
+import '../providers/log_provider.dart';
+import '../services/mouse_polling_service.dart';
+import '../utils/app_strings.dart';
+import '../widgets/custom_reorderable_listener.dart';
+import '../widgets/log_editor_popup.dart';
+import '../widgets/log_item_widget.dart';
+import '../widgets/settings_popup.dart';
 
 class FloatingOverlay extends StatefulWidget {
   const FloatingOverlay({super.key});
@@ -22,13 +24,19 @@ class FloatingOverlay extends StatefulWidget {
 class _FloatingOverlayState extends State<FloatingOverlay> {
   final GlobalKey _lockButtonKey = GlobalKey();
   MousePollingService? _pollingService;
-  
-  bool _showSettings = false; 
-  LogEntry? _editingLog; 
+
+  bool _showSettings = false;
+  LogEntry? _editingLog;
   bool _showEditor = false;
-  
+
   double? _editorTop;
   double? _editorBottom;
+
+  /// 记录上一次的锁定状态，避免 provider 每次 notify 都重置轮询节拍
+  bool _wasLocked = false;
+
+  /// 弹出编辑框的估算高度（用于判断放下方还是上方）
+  static const double _editorEstimateHeight = 320;
 
   @override
   void initState() {
@@ -39,6 +47,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   }
 
   void _initService() {
+    if (!mounted) return;
     final provider = context.read<LogProvider>();
     _pollingService = MousePollingService(
       onHoverChanged: (isHovering) {
@@ -47,64 +56,87 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
       getHotArea: () {
         final renderBox =
             _lockButtonKey.currentContext?.findRenderObject() as RenderBox?;
-        if (renderBox != null) {
+        if (renderBox != null && renderBox.hasSize) {
           final offset = renderBox.localToGlobal(Offset.zero);
-          final size = renderBox.size;
-          return offset & size;
+          return offset & renderBox.size;
         }
         return Rect.zero;
       },
     );
 
-    provider.addListener(_onLockedChanged);
+    _wasLocked = provider.locked;
+    provider.addListener(_onProviderChanged);
     if (provider.locked) {
       _pollingService?.start();
     }
   }
 
-  void _onLockedChanged() {
+  void _onProviderChanged() {
     if (!mounted) return;
     final provider = context.read<LogProvider>();
+    if (provider.locked == _wasLocked) return;
+    _wasLocked = provider.locked;
+
     if (provider.locked) {
       _pollingService?.start();
+      // 锁定后弹层不该还留在窗口上可点
+      if (_showSettings || _showEditor) {
+        setState(() {
+          _showSettings = false;
+          _showEditor = false;
+        });
+      }
     } else {
       _pollingService?.stop();
-      provider.setTempUnlock(false); 
+      provider.setTempUnlock(false);
     }
   }
 
   @override
   void dispose() {
-    context.read<LogProvider>().removeListener(_onLockedChanged);
+    context.read<LogProvider>().removeListener(_onProviderChanged);
     _pollingService?.stop();
     super.dispose();
   }
-  
-  void _openEditor(LogEntry? log, {GlobalKey? sourceKey}) {
+
+  /// 把编辑框放在被点便签的下方；下方放不下（贴近窗口底部）就翻到上方，
+  /// 否则保存按钮会被窗口底边裁掉、根本点不到。
+  void _placeEditorAt(Rect? anchor) {
+    if (anchor == null || anchor.isEmpty) {
+      _editorTop = null;
+      _editorBottom = 50;
+      return;
+    }
+
+    final windowHeight = MediaQuery.sizeOf(context).height;
+    const gap = 4.0;
+
+    final spaceBelow = windowHeight - anchor.bottom - gap;
+    final spaceAbove = anchor.top - gap;
+
+    if (spaceBelow >= _editorEstimateHeight || spaceBelow >= spaceAbove) {
+      _editorTop = anchor.bottom + gap;
+      _editorBottom = null;
+    } else {
+      // 贴底显示：bottom 距离 = 窗口高 - 便签顶部
+      _editorTop = null;
+      _editorBottom = windowHeight - (anchor.top - gap);
+    }
+  }
+
+  void _openEditor(LogEntry? log, {Rect? anchor}) {
     setState(() {
       _editingLog = log;
       _showEditor = true;
       _showSettings = false;
-         
-      if (log != null && sourceKey != null) {
-        final RenderBox? box =
-            sourceKey.currentContext?.findRenderObject() as RenderBox?;
-        if (box != null) {
-          final offset = box.localToGlobal(Offset.zero);
-          final size = box.size;
-          _editorTop = offset.dy + size.height;
-          _editorBottom = null;
-        }
-      } else {
-        _editorTop = null;
-        _editorBottom = 50;
-      }
+      _placeEditorAt(anchor);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<LogProvider>();
+    final hasImage = provider.useBackgroundImage && provider.hasBackgroundImage;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -117,23 +149,24 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(provider.borderRadius),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10), 
+                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                   child: Container(
                     decoration: BoxDecoration(
-                      borderRadius:
-                          BorderRadius.circular(provider.borderRadius),
-                      border: Border.all(
-                          color: Colors.white.withOpacity(0.1), width: 1),
-                      image: provider.useBackgroundImage &&
-                              provider.backgroundImage != null
+                      borderRadius: BorderRadius.circular(provider.borderRadius),
+                      border:
+                          Border.all(color: Colors.white.withValues(alpha: 0.1), width: 1),
+                      image: hasImage
                           ? DecorationImage(
                               image: FileImage(File(provider.backgroundImage!)),
                               fit: BoxFit.cover,
                               opacity: provider.bgOpacity,
                             )
                           : null,
-                      color: Color(provider.layoutBackgroundColor)
-                          .withOpacity(provider.bgOpacity),
+                      // 背景色本身可能带 alpha，再乘上 bgOpacity 才是最终效果
+                      color: provider.layoutBackgroundColorValue.withValues(
+                        alpha: provider.layoutBackgroundColorValue.a *
+                            provider.bgOpacity,
+                      ),
                     ),
                   ),
                 ),
@@ -151,7 +184,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 // Disable default handles to control which items are draggable
-                buildDefaultDragHandles: false, 
+                buildDefaultDragHandles: false,
                 onReorder: provider.reorderLogs,
                 itemCount: provider.logs.length + 1, // +1 for Add Button
                 itemBuilder: (context, index) {
@@ -174,17 +207,19 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 16, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.1),
+                                  color: Colors.white.withValues(alpha: 0.1),
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
-                                      color: Colors.white.withOpacity(0.2)),
+                                      color:
+                                          Colors.white.withValues(alpha: 0.2)),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.add_circle,
                                         size: 16,
-                                        color: Colors.white.withOpacity(0.9)),
+                                        color: Colors.white
+                                            .withValues(alpha: 0.9)),
                                     const SizedBox(width: 8),
                                     Text(
                                       AppStrings.get(context, 'addLog'),
@@ -202,31 +237,27 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                       ),
                     );
                   }
-                  
+
                   final log = provider.logs[index];
                   // Wrapped in listener -> Draggable
                   return CustomReorderableDelayedDragStartListener(
                     key: ValueKey(log.id),
                     index: index,
-                    child: Builder( 
+                    child: Builder(
                       builder: (ctx) => LogItemWidget(
                         log: log,
                         noteOpacity: provider.noteBgOpacity,
                         fontSize: provider.fontSize,
                         onEdit: (l) {
-                          final RenderBox? box =
-                              ctx.findRenderObject() as RenderBox?;
-                          if (box != null) {
-                            final offset = box.localToGlobal(Offset.zero);
-                            final size = box.size;
-                            setState(() {
-                              _editingLog = l;
-                              _showEditor = true;
-                              _showSettings = false;
-                              _editorTop = offset.dy + size.height + 4;
-                              _editorBottom = null;
-                            });
+                          final box = ctx.findRenderObject() as RenderBox?;
+                          if (box == null || !box.hasSize) {
+                            _openEditor(l);
+                            return;
                           }
+                          _openEditor(
+                            l,
+                            anchor: box.localToGlobal(Offset.zero) & box.size,
+                          );
                         },
                       ),
                     ),
@@ -246,11 +277,12 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                     behavior: HitTestBehavior.opaque,
                     child: Container(color: Colors.transparent),
                   ),
-                  Positioned(
+                  // 左右各留 16：面板宽度跟随窗口，窗口拖窄也不会被裁掉
+                  const Positioned(
                     top: 50,
+                    left: 16,
                     right: 16,
-                    width: 300, 
-                    child: const SettingsPopup(),
+                    child: SettingsPopup(),
                   ),
                 ],
               ),
@@ -284,94 +316,101 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
           Positioned(
             top: 16,
             left: 16,
-            child: GestureDetector(
-              onPanStart: (_) => windowManager.startDragging(),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: _lockButtonKey,
-                      onTap: () async {
-                        await provider.toggleLocked();
-                      },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.4),
-                          shape: BoxShape.circle,
-                          border:
-                              Border.all(color: Colors.white.withOpacity(0.2)),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 4)
-                          ],
-                        ),
-                        child: Icon(
-                          provider.locked ? Icons.lock : Icons.lock_open,
-                          size: 16,
-                          color: Colors.white,
+            child: Opacity(
+              opacity: provider.controlOpacity,
+              child: GestureDetector(
+                onPanStart: (_) => windowManager.startDragging(),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        key: _lockButtonKey,
+                        onTap: () async {
+                          await provider.toggleLocked();
+                        },
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.4),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.2)),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black26, blurRadius: 4)
+                            ],
+                          ),
+                          child: Icon(
+                            provider.locked ? Icons.lock : Icons.lock_open,
+                            size: 16,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 70,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      child: Text(
-                        provider.locked
-                            ? AppStrings.get(context, 'unlockInTray')
-                            : AppStrings.get(context, 'clickToLock'),
-                        key: ValueKey('lock_text_${provider.locked}'),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 70,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        child: Text(
+                          provider.locked
+                              ? AppStrings.get(context, 'unlockInTray')
+                              : AppStrings.get(context, 'clickToLock'),
+                          key: ValueKey('lock_text_${provider.locked}'),
                           style: TextStyle(
-                          fontSize: 14,
+                            fontSize: 14,
                             fontWeight: FontWeight.w500,
-                          color: Colors.white.withOpacity(0.8),
-                          shadows: [
-                            Shadow(
-                                color: Colors.black.withOpacity(0.5),
-                                blurRadius: 2)
-                          ],
+                            color: Colors.white.withValues(alpha: 0.8),
+                            shadows: [
+                              Shadow(
+                                  color: Colors.black.withValues(alpha: 0.5),
+                                  blurRadius: 2)
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-          
+
           // ===== Top Right Settings Button =====
           Positioned(
             top: 16,
             right: 16,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _showSettings = !_showSettings;
-                    _showEditor = false;
-                  });
-                },
-                child: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.4),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white.withOpacity(0.2)),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black26, blurRadius: 4)
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.settings,
-                    size: 18,
-                    color: Colors.white,
+            child: Opacity(
+              opacity: provider.controlOpacity,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _showSettings = !_showSettings;
+                      _showEditor = false;
+                    });
+                  },
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.4),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.2)),
+                      boxShadow: [
+                        BoxShadow(color: Colors.black26.withValues(alpha: 0.26), blurRadius: 4)
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.settings,
+                      size: 18,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),

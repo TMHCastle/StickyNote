@@ -1,10 +1,12 @@
 import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:file_picker/file_picker.dart';
+
+import '../models/category_model.dart';
 import '../providers/log_provider.dart';
 import '../utils/app_strings.dart';
-import '../models/category_model.dart';
 import 'three_bar_color_picker.dart';
 
 class SettingsPopup extends StatefulWidget {
@@ -20,21 +22,22 @@ class _SettingsPopupState extends State<SettingsPopup> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<LogProvider>();
-    final backgroundColor = Color(provider.layoutBackgroundColor);
+    final backgroundColor = provider.layoutBackgroundColorValue;
     final textColor = _adaptiveTextColor(backgroundColor);
 
-    final popupBgColor = Colors.black.withOpacity(provider.bgOpacity.clamp(0.5, 0.9));
+    final popupBgColor =
+        Colors.black.withValues(alpha: provider.bgOpacity.clamp(0.5, 0.9));
 
     return Container(
-      width: 340,
-      constraints: const BoxConstraints(maxHeight: 600),
+      // 宽度跟随窗口（外层 Positioned 左右各留 16），窗口拖窄也不会被裁
+      constraints: const BoxConstraints(maxWidth: 340, maxHeight: 600),
       decoration: BoxDecoration(
         color: popupBgColor,
-        border: Border.all(color: Colors.white.withOpacity(0.3), width: 1),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.3), width: 1),
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(0.5),
+              color: Colors.black.withValues(alpha: 0.5),
               blurRadius: 15,
               offset: const Offset(0, 5)),
         ],
@@ -62,7 +65,8 @@ class _SettingsPopupState extends State<SettingsPopup> {
                 });
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Row(
                   children: [
                     Text(
@@ -91,14 +95,15 @@ class _SettingsPopupState extends State<SettingsPopup> {
     );
   }
 
-  Widget _buildBasicSettings(BuildContext context, LogProvider provider, Color textColor) {
+  Widget _buildBasicSettings(
+      BuildContext context, LogProvider provider, Color textColor) {
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Language
-           _buildDropdownRow(
+          _buildDropdownRow(
             context,
             label: AppStrings.get(context, 'language'),
             textColor: textColor,
@@ -114,7 +119,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
             },
           ),
           const SizedBox(height: 12),
-          
+
           // Sort Order
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -162,9 +167,9 @@ class _SettingsPopupState extends State<SettingsPopup> {
             onChanged: provider.setFontSize,
             textColor: textColor,
           ),
-          
+
           const SizedBox(height: 12),
-           
+
           _buildSlider(
             label: AppStrings.get(context, 'bgOpacity'),
             value: provider.bgOpacity,
@@ -173,7 +178,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
             onChanged: provider.setBgOpacity,
             textColor: textColor,
           ),
-          
+
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(AppStrings.get(context, 'useBgImage'),
@@ -183,7 +188,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
             activeColor: Colors.blueAccent,
           ),
 
-          if (!provider.useBackgroundImage || provider.backgroundImage == null)
+          if (!provider.useBackgroundImage || !provider.hasBackgroundImage)
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(AppStrings.get(context, 'bgColor'),
@@ -191,15 +196,15 @@ class _SettingsPopupState extends State<SettingsPopup> {
               trailing: GestureDetector(
                 onTap: () async {
                   _showColorPickerDialog(
-                      context, Color(provider.layoutBackgroundColor), (c) {
-                    provider.setLayoutBackgroundColor(c.value);
+                      context, provider.layoutBackgroundColorValue, (c) {
+                    provider.setLayoutBackgroundColor(c.toARGB32());
                   });
                 },
                 child: Container(
                   width: 24,
                   height: 24,
                   decoration: BoxDecoration(
-                    color: Color(provider.layoutBackgroundColor),
+                    color: provider.layoutBackgroundColorValue,
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white),
                   ),
@@ -217,31 +222,35 @@ class _SettingsPopupState extends State<SettingsPopup> {
                         .split(Platform.pathSeparator)
                         .last,
                     style: TextStyle(
-                        color: textColor.withOpacity(0.6), fontSize: 11),
+                        color: textColor.withValues(alpha: 0.6), fontSize: 11),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   )
                 : Text(AppStrings.get(context, 'noImageSet'),
                     style: TextStyle(
-                        color: textColor.withOpacity(0.5), fontSize: 11)),
+                        color: textColor.withValues(alpha: 0.5),
+                        fontSize: 11)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
                   icon: const Icon(Icons.upload_file, size: 20),
-                  color: textColor.withOpacity(0.8),
+                  color: textColor.withValues(alpha: 0.8),
+                  tooltip: AppStrings.get(context, 'bgImage'),
                   onPressed: () async {
                     final result = await FilePicker.platform
                         .pickFiles(type: FileType.image);
-                    if (result != null && result.files.isNotEmpty) {
-                      provider.setBackgroundImage(result.files.single.path!);
+                    final path = result?.files.single.path;
+                    if (path != null && path.isNotEmpty) {
+                      provider.setBackgroundImage(path);
                     }
                   },
                 ),
                 if (provider.backgroundImage != null)
                   IconButton(
                     icon: const Icon(Icons.delete, size: 20),
-                    color: textColor.withOpacity(0.8),
+                    color: textColor.withValues(alpha: 0.8),
+                    tooltip: AppStrings.get(context, 'delete'),
                     onPressed: provider.removeBackgroundImage,
                   ),
               ],
@@ -261,7 +270,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
         children: [
           Row(
             children: [
-              Text(AppStrings.get(context, 'manageTags'), 
+              Text(AppStrings.get(context, 'manageTags'),
                   style: TextStyle(
                       color: textColor,
                       fontSize: 14,
@@ -270,6 +279,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
               IconButton(
                 icon: const Icon(Icons.add_circle_outline, size: 20),
                 color: textColor,
+                tooltip: AppStrings.get(context, 'addCategory'),
                 onPressed: () {
                   _showEditTagDialog(context, provider, null);
                 },
@@ -277,11 +287,11 @@ class _SettingsPopupState extends State<SettingsPopup> {
             ],
           ),
           const SizedBox(height: 8),
-          
+
           Container(
             constraints: const BoxConstraints(maxHeight: 150),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
+              color: Colors.white.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(6),
             ),
             child: ListView.separated(
@@ -292,6 +302,8 @@ class _SettingsPopupState extends State<SettingsPopup> {
                   const Divider(height: 1, color: Colors.white10),
               itemBuilder: (context, index) {
                 final cat = provider.categories[index];
+                // 默认标签（列表第一项）不提供删除按钮：删空列表会让新建便签无处可去
+                final isDefault = provider.isDefaultCategory(cat.name);
                 return ListTile(
                   dense: true,
                   visualDensity: VisualDensity.compact,
@@ -311,12 +323,14 @@ class _SettingsPopupState extends State<SettingsPopup> {
                     ),
                   ),
                   title: Text(cat.name,
-                      style: TextStyle(color: textColor, fontSize: 13)),
-                  trailing: cat.name == '默认'
+                      style: TextStyle(color: textColor, fontSize: 13),
+                      overflow: TextOverflow.ellipsis),
+                  trailing: isDefault
                       ? null
                       : IconButton(
                           icon: const Icon(Icons.close, size: 16),
-                          color: Colors.redAccent.withOpacity(0.7),
+                          color: Colors.redAccent.withValues(alpha: 0.7),
+                          tooltip: AppStrings.get(context, 'delete'),
                           onPressed: () {
                             _showDeleteTagConfirm(context, provider, cat);
                           },
@@ -332,9 +346,9 @@ class _SettingsPopupState extends State<SettingsPopup> {
 
   Widget _buildAdvancedSettings(
       BuildContext context, LogProvider provider, Color textColor) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
         children: [
           _buildSlider(
             label: AppStrings.get(context, 'noteOpacity'),
@@ -352,9 +366,9 @@ class _SettingsPopupState extends State<SettingsPopup> {
             onChanged: provider.setControlOpacity,
             textColor: textColor,
           ),
-          ],
-        ),
-      );
+        ],
+      ),
+    );
   }
 
   Widget _buildSlider({
@@ -372,7 +386,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
         SizedBox(
           height: 30,
           child: Slider(
-            value: value,
+            value: value.clamp(min, max),
             min: min,
             max: max,
             activeColor: Colors.white,
@@ -384,37 +398,47 @@ class _SettingsPopupState extends State<SettingsPopup> {
     );
   }
 
-  Widget _buildDropdownRow(BuildContext context, {required String label, required String value, required List<DropdownMenuItem<String>> items, required ValueChanged<String?> onChanged, required Color textColor}) {
-     return Row(
-       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-       children: [
-         Text(label, style: TextStyle(color: textColor, fontSize: 13)),
-         DropdownButton<String>(
-           dropdownColor: Colors.grey[900],
-           value: value,
-           items: items.map((e) => DropdownMenuItem(
-             value: e.value,
-             child: Text((e.child as Text).data!, style: const TextStyle(color: Colors.white, fontSize: 13))
-           )).toList(), 
-           onChanged: onChanged,
-           underline: Container(),
-           iconEnabledColor: textColor,
-           isDense: true,
-         )
-       ],
-     );
+  Widget _buildDropdownRow(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required List<DropdownMenuItem<String>> items,
+    required ValueChanged<String?> onChanged,
+    required Color textColor,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: TextStyle(color: textColor, fontSize: 13)),
+        DropdownButton<String>(
+          dropdownColor: Colors.grey[900],
+          value: value,
+          items: items,
+          onChanged: onChanged,
+          underline: Container(),
+          iconEnabledColor: textColor,
+          isDense: true,
+        )
+      ],
+    );
   }
 
   Color _adaptiveTextColor(Color bg) {
     return bg.computeLuminance() > 0.5 ? Colors.black : Colors.white;
   }
-  
+
+  void _toast(BuildContext context, String message) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
   void _showEditTagDialog(
       BuildContext context, LogProvider provider, CategoryModel? category) {
     final isNew = category == null;
     final nameCtrl = TextEditingController(text: category?.name ?? '');
     Color color = category != null ? Color(category.colorValue) : Colors.blue;
-    
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -430,6 +454,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
             children: [
               TextField(
                 controller: nameCtrl,
+                autofocus: true,
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
                   labelText: AppStrings.get(context, 'tagName'),
@@ -441,7 +466,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  Text(AppStrings.get(context, 'tagColor') + ': ',
+                  Text('${AppStrings.get(context, 'tagColor')}: ',
                       style: const TextStyle(color: Colors.white70)),
                   GestureDetector(
                     onTap: () {
@@ -469,16 +494,19 @@ class _SettingsPopupState extends State<SettingsPopup> {
             ),
             TextButton(
               onPressed: () {
-                if (nameCtrl.text.isNotEmpty) {
-                  if (isNew) {
-                    provider.addCategory(nameCtrl.text.trim(), color.value);
-                  } else {
-                    // Use Update Logic to preserve logs
-                    provider.updateCategory(
-                        category.name, nameCtrl.text.trim(), color.value);
-                  }
-                }
+                final name = nameCtrl.text.trim();
                 Navigator.pop(ctx);
+                if (name.isEmpty) {
+                  _toast(context, AppStrings.get(context, 'tagNameEmpty'));
+                  return;
+                }
+                final ok = isNew
+                    ? provider.addCategory(name, color.toARGB32())
+                    : provider.updateCategory(
+                        category.name, name, color.toARGB32());
+                if (!ok) {
+                  _toast(context, AppStrings.get(context, 'tagExists'));
+                }
               },
               child: Text(AppStrings.get(context, 'add')), // "Add/OK"
             ),
@@ -505,8 +533,13 @@ class _SettingsPopupState extends State<SettingsPopup> {
             children: [
               TextButton(
                 onPressed: () {
-                  provider.removeCategory(category.name, deleteLogs: true);
+                  final ok =
+                      provider.removeCategory(category.name, deleteLogs: true);
                   Navigator.pop(ctx);
+                  if (!ok) {
+                    _toast(
+                        context, AppStrings.get(context, 'cannotRemoveLastTag'));
+                  }
                 },
                 style: TextButton.styleFrom(alignment: Alignment.centerLeft),
                 child: Text(AppStrings.get(context, 'deleteAction'),
@@ -514,8 +547,13 @@ class _SettingsPopupState extends State<SettingsPopup> {
               ),
               TextButton(
                 onPressed: () {
-                  provider.removeCategory(category.name, deleteLogs: false);
+                  final ok = provider.removeCategory(category.name,
+                      deleteLogs: false);
                   Navigator.pop(ctx);
+                  if (!ok) {
+                    _toast(
+                        context, AppStrings.get(context, 'cannotRemoveLastTag'));
+                  }
                 },
                 style: TextButton.styleFrom(alignment: Alignment.centerLeft),
                 child: Text(AppStrings.get(context, 'dissolveAction'),

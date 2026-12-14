@@ -27,7 +27,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"floating_log_app", origin, size)) {
+  // Unicode escapes for the window title to keep this source file pure ASCII
+  // (MSVC assumes the local code page for non-BOM sources on Chinese Windows).
+  if (!window.Create(L"\u60AC\u6D6E\u7B14\u8BB0", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

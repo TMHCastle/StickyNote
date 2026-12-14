@@ -1,14 +1,20 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:window_manager/window_manager.dart';
-import '../models/log_entry.dart';
-import '../models/category_model.dart';
+
 import '../listener/tray_manager_helper.dart'; // Import Tray Helper
+import '../models/category_model.dart';
+import '../models/log_entry.dart';
+import '../utils/app_info.dart';
+import '../utils/debug_log.dart';
 
 class LogProvider extends ChangeNotifier {
   final Box box = Hive.box('logBox');
+
+  final Uuid _uuid = const Uuid();
 
   final List<LogEntry> _logs = [];
 
@@ -19,27 +25,39 @@ class LogProvider extends ChangeNotifier {
   // ================= 日志 =================
   void _loadAll() {
     // 日志
-    final stored = box.get('logs', defaultValue: []);
+    final stored = box.get('logs', defaultValue: const []);
     _logs
       ..clear()
       ..addAll(
-        stored.map<LogEntry>(
-            (e) => LogEntry.fromJson(Map<String, dynamic>.from(e))),
+        (stored as List).whereType<Map>().map(
+              (e) => LogEntry.fromJson(Map<String, dynamic>.from(e)),
+            ),
       );
 
+    // 老数据/人为改坏导致 id 为空时补一个，避免列表 key 冲突
+    for (var i = 0; i < _logs.length; i++) {
+      if (_logs[i].id.isEmpty) {
+        _logs[i] = LogEntry.fromJson({
+          ..._logs[i].toJson(),
+          'id': _uuid.v4(),
+        });
+      }
+    }
+
     // 外观设置
-    _controlOpacity = box.get('controlOpacity', defaultValue: 1.0);
-    _fontSize = box.get('fontSize', defaultValue: 14.0);
-    _bgOpacity = box.get('bgOpacity', defaultValue: 0.5);
+    _controlOpacity = _readDouble('controlOpacity', 1.0);
+    _fontSize = _readDouble('fontSize', 14.0);
+    _bgOpacity = _readDouble('bgOpacity', 0.5);
     _layoutBackgroundColor =
-        box.get('layoutBackgroundColor', defaultValue: Colors.black.value);
+        box.get('layoutBackgroundColor', defaultValue: Colors.black.toARGB32());
     _backgroundImage = box.get('backgroundImage');
     _useBackgroundImage =
         box.get('useBackgroundImage', defaultValue: _backgroundImage != null);
-    _borderRadius = box.get('borderRadius', defaultValue: 12.0);
-    _noteBgOpacity = box.get('noteBgOpacity', defaultValue: 0.5);
-    _noteBgColor = box.get('noteBgColor', defaultValue: Colors.black.value);
-    
+    _borderRadius = _readDouble('borderRadius', 12.0);
+    _noteBgOpacity = _readDouble('noteBgOpacity', 0.5);
+    _noteBgColor =
+        box.get('noteBgColor', defaultValue: Colors.black.toARGB32());
+
     // 语言设置
     if (box.containsKey('locale')) {
       _locale = box.get('locale');
@@ -48,7 +66,7 @@ class LogProvider extends ChangeNotifier {
       _locale = _detectInstallLocale();
       box.put('locale', _locale);
     }
-    
+
     // 排序设置
     _sortAscending = box.get('sortAscending', defaultValue: false);
     _isManualSort =
@@ -57,30 +75,39 @@ class LogProvider extends ChangeNotifier {
     // 加载分类
     _loadCategories();
 
-    // Sync Tray State initially
-    updateTrayMenu(_locked);
-
     notifyListeners();
+  }
+
+  /// Hive 老版本可能把 double 存成 int，直接强转会抛类型错误
+  double _readDouble(String key, double fallback) {
+    final value = box.get(key);
+    if (value is num) return value.toDouble();
+    return fallback;
   }
 
   void saveLogs() {
     box.put('logs', _logs.map((e) => e.toJson()).toList());
   }
 
-  void addLog(String title,
-      {String category = '默认', int? color, int? backgroundColor}) {
-    _logs.add(
-      LogEntry(
-        id: const Uuid().v4(),
-        title: title,
-        category: category,
-        color: color,
-        backgroundColor: backgroundColor,
-        createdAt: DateTime.now(),
-      ),
+  /// 退出前把待写入的数据刷到磁盘（`box.put` 是异步的，直接 exit 可能丢最后一次修改）
+  Future<void> flush() async {
+    await box.flush();
+  }
+
+  LogEntry addLog(String title,
+      {String? category, int? color, int? backgroundColor, DateTime? createdAt}) {
+    final entry = LogEntry(
+      id: _uuid.v4(),
+      title: title,
+      category: category ?? defaultCategory,
+      color: color,
+      backgroundColor: backgroundColor,
+      createdAt: createdAt ?? DateTime.now(),
     );
+    _logs.add(entry);
     saveLogs();
     notifyListeners();
+    return entry;
   }
 
   void updateLog(LogEntry log) {
@@ -102,8 +129,8 @@ class LogProvider extends ChangeNotifier {
   double _controlOpacity = 1.0;
   double get controlOpacity => _controlOpacity;
   void setControlOpacity(double v) {
-    _controlOpacity = v;
-    box.put('controlOpacity', v);
+    _controlOpacity = v.clamp(0.1, 1.0);
+    box.put('controlOpacity', _controlOpacity);
     notifyListeners();
   }
 
@@ -123,8 +150,12 @@ class LogProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  int _layoutBackgroundColor = Colors.black.value;
+  int _layoutBackgroundColor = Colors.black.toARGB32();
   int get layoutBackgroundColor => _layoutBackgroundColor;
+
+  /// 背景色可能带透明度（调色板有 alpha 滑条），保留它
+  Color get layoutBackgroundColorValue => Color(_layoutBackgroundColor);
+
   void setLayoutBackgroundColor(int v) {
     _layoutBackgroundColor = v;
     box.put('layoutBackgroundColor', v);
@@ -133,6 +164,14 @@ class LogProvider extends ChangeNotifier {
 
   String? _backgroundImage;
   String? get backgroundImage => _backgroundImage;
+
+  /// 背景图是否真的可用（文件被删/移动时不要让 FileImage 抛异常）
+  bool get hasBackgroundImage {
+    final path = _backgroundImage;
+    if (path == null || path.isEmpty) return false;
+    return File(path).existsSync();
+  }
+
   void setBackgroundImage(String? path) {
     _backgroundImage = path;
     box.put('backgroundImage', path);
@@ -173,7 +212,7 @@ class LogProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  int _noteBgColor = Colors.black.value;
+  int _noteBgColor = Colors.black.toARGB32();
   int get noteBgColor => _noteBgColor;
   void setNoteBgColor(int v) {
     _noteBgColor = v;
@@ -184,8 +223,8 @@ class LogProvider extends ChangeNotifier {
   // ================= 窗口状态 =================
   double _windowX = 100;
   double _windowY = 100;
-  double _windowWidth = 400;
-  double _windowHeight = 600;
+  double _windowWidth = AppInfo.defaultWidth;
+  double _windowHeight = AppInfo.defaultHeight;
 
   double get windowX => _windowX;
   double get windowY => _windowY;
@@ -204,6 +243,15 @@ class LogProvider extends ChangeNotifier {
     saveWindowState();
   }
 
+  /// 一次写入四个值，拖动/缩放时只落一次盘
+  void setWindowBounds(double x, double y, double width, double height) {
+    _windowX = x;
+    _windowY = y;
+    _windowWidth = width;
+    _windowHeight = height;
+    saveWindowState();
+  }
+
   void saveWindowState() {
     box.put('windowX', _windowX);
     box.put('windowY', _windowY);
@@ -212,31 +260,22 @@ class LogProvider extends ChangeNotifier {
   }
 
   void loadWindowState() {
-    _windowX = box.get('windowX', defaultValue: 100.0);
-    _windowY = box.get('windowY', defaultValue: 100.0);
-    _windowWidth = box.get('windowWidth', defaultValue: 400.0);
-    _windowHeight = box.get('windowHeight', defaultValue: 600.0);
+    _windowX = _readDouble('windowX', 100.0);
+    _windowY = _readDouble('windowY', 100.0);
+    _windowWidth = _readDouble('windowWidth', AppInfo.defaultWidth);
+    _windowHeight = _readDouble('windowHeight', AppInfo.defaultHeight);
   }
 
   /// 日志拖动排序
   void reorderLogs(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= logs.length)
-      return; // check against visible list
+    if (oldIndex < 0 || oldIndex >= _logs.length) return;
 
-    // Important: The UI gives indices based on the VISIBLE list (getter logs).
-    // If _isManualSort is FALSE, logs are sorted by date.
-    // If user drags, we IMPLICITLY switch to Manual Sort.
+    // The UI gives indices based on the VISIBLE list (getter logs).
+    // 若当前是"按日期排序"，先把 _logs 排成屏幕上看到的样子，再应用这次移动，
+    // 否则拖动结果会和肉眼看到的对不上；同时隐式切换到手动排序。
     if (!_isManualSort) {
       _isManualSort = true;
       box.put('isManualSort', true);
-      // NOTE: If we switch to manual sort, the current `_logs` might not match visual order.
-      // But reorder happens visually.
-      // Simplification: We apply the move to `_logs` directly.
-      // Ideally, we should first sort `_logs` to match the previous visual order, then apply the move.
-      // BUT, let's assume if they drag, they lose the "Sort By Date" and just get the current underlying order + the move.
-      // OR, we just re-sort `_logs` to match date before applying?
-      // Let's implement robust switch:
-      // If we were sorted by date, we should RE-ORDER `_logs` to match that date-sort FIRST, then apply the drag.
       _logs.sort((a, b) {
         final dateA = a.createdAt;
         final dateB = b.createdAt;
@@ -244,9 +283,9 @@ class LogProvider extends ChangeNotifier {
       });
     }
 
-    // Bounds check
     if (newIndex > _logs.length) newIndex = _logs.length;
     if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0) newIndex = 0;
 
     final item = _logs.removeAt(oldIndex);
     _logs.insert(newIndex, item);
@@ -259,48 +298,89 @@ class LogProvider extends ChangeNotifier {
   List<CategoryModel> _categories = [];
   List<CategoryModel> get categories => _categories;
 
+  /// 当前"默认"标签 = 列表第一项。允许改名，但新便签必须落在**存在**的标签上，
+  /// 否则会存出一个谁都不认识的标签（历史上改名"默认"就会这样）。
+  String get defaultCategory =>
+      _categories.isEmpty ? AppInfo.defaultCategoryName : _categories.first.name;
+
+  CategoryModel? categoryOf(String name) {
+    for (final c in _categories) {
+      if (c.name == name) return c;
+    }
+    return null;
+  }
+
+  bool isDefaultCategory(String name) =>
+      _categories.isNotEmpty && _categories.first.name == name;
+
   void _initCategories() {
     if (_categories.isEmpty) {
       _categories = [
-        CategoryModel(name: '默认', colorValue: Colors.grey.value),
-        CategoryModel(name: '工作', colorValue: Colors.blue.value),
-        CategoryModel(name: '生活', colorValue: Colors.green.value),
-        CategoryModel(name: '重要', colorValue: Colors.red.value),
+        CategoryModel(
+            name: AppInfo.defaultCategoryName,
+            colorValue: Colors.grey.toARGB32()),
+        CategoryModel(name: '工作', colorValue: Colors.blue.toARGB32()),
+        CategoryModel(name: '生活', colorValue: Colors.green.toARGB32()),
+        CategoryModel(name: '重要', colorValue: Colors.red.toARGB32()),
       ];
-    }
-  }
-
-  void addCategory(String name, int colorValue) {
-    if (!_categories.any((c) => c.name == name)) {
-      _categories.add(CategoryModel(name: name, colorValue: colorValue));
       saveCategories();
-      notifyListeners();
     }
   }
 
-  void updateCategory(String oldName, String newName, int newColorValue) {
+  /// 返回 false = 名字为空或重名，调用方负责提示
+  bool addCategory(String name, int colorValue) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return false;
+    if (_categories.any((c) => c.name == trimmed)) return false;
+    _categories.add(CategoryModel(name: trimmed, colorValue: colorValue));
+    saveCategories();
+    notifyListeners();
+    return true;
+  }
+
+  /// 返回 false = 名字为空或与其它标签重名（重名会让下拉框出现两个同值项，
+  /// debug 下 Flutter 直接断言失败）
+  bool updateCategory(String oldName, String newName, int newColorValue) {
     final index = _categories.indexWhere((c) => c.name == oldName);
-    if (index != -1) {
-      _categories[index] =
-          CategoryModel(name: newName, colorValue: newColorValue);
-      saveCategories();
+    if (index == -1) return false;
 
-      bool logsChanged = false;
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed != oldName && _categories.any((c) => c.name == trimmed)) {
+      return false;
+    }
+
+    _categories[index] =
+        CategoryModel(name: trimmed, colorValue: newColorValue);
+    saveCategories();
+
+    if (trimmed != oldName) {
+      var logsChanged = false;
       for (var i = 0; i < _logs.length; i++) {
         if (_logs[i].category == oldName) {
-          _logs[i] = _logs[i].copyWith(category: newName);
+          _logs[i] = _logs[i].copyWith(category: trimmed);
           logsChanged = true;
         }
       }
       if (logsChanged) {
         saveLogs();
       }
-      notifyListeners();
     }
+    notifyListeners();
+    return true;
   }
 
-  void removeCategory(String name, {bool deleteLogs = false}) {
-    _categories.removeWhere((c) => c.name == name);
+  /// 返回 false = 这是最后一个标签（删掉会让"新建便签"无处可去）
+  bool removeCategory(String name, {bool deleteLogs = false}) {
+    if (_categories.length <= 1) return false;
+    final index = _categories.indexWhere((c) => c.name == name);
+    if (index == -1) return false;
+
+    final fallback = _categories
+        .firstWhere((c) => c.name != name, orElse: () => _categories.first)
+        .name;
+
+    _categories.removeAt(index);
     saveCategories();
 
     if (deleteLogs) {
@@ -308,12 +388,14 @@ class LogProvider extends ChangeNotifier {
     } else {
       for (var i = 0; i < _logs.length; i++) {
         if (_logs[i].category == name) {
-          _logs[i] = _logs[i].copyWith(category: '默认');
+          _logs[i] = _logs[i].copyWith(category: fallback);
         }
       }
     }
+    _initCategories(); // 兜底：哪怕上面逻辑出错也不留空列表
     saveLogs();
     notifyListeners();
+    return true;
   }
 
   void saveCategories() {
@@ -322,18 +404,20 @@ class LogProvider extends ChangeNotifier {
 
   void _loadCategories() {
     final stored = box.get('categories_v2');
-    if (stored != null) {
-      _categories = (stored as List)
+    if (stored is List) {
+      _categories = stored
+          .whereType<Map>()
           .map((e) => CategoryModel.fromJson(Map<String, dynamic>.from(e)))
+          .where((c) => c.name.isNotEmpty)
           .toList();
     } else {
       final oldCategories = box.get('categories');
-      if (oldCategories != null && oldCategories is List) {
+      if (oldCategories is List) {
         _categories = oldCategories.map((name) {
-          int color = Colors.grey.value;
-          if (name.toString().contains('工作')) color = Colors.blue.value;
-          if (name.toString().contains('生活')) color = Colors.green.value;
-          if (name.toString().contains('重要')) color = Colors.red.value;
+          int color = Colors.grey.toARGB32();
+          if (name.toString().contains('工作')) color = Colors.blue.toARGB32();
+          if (name.toString().contains('生活')) color = Colors.green.toARGB32();
+          if (name.toString().contains('重要')) color = Colors.red.toARGB32();
           return CategoryModel(name: name.toString(), colorValue: color);
         }).toList();
       }
@@ -342,9 +426,9 @@ class LogProvider extends ChangeNotifier {
   }
 
   // ================= 排序 =================
-  bool _sortAscending = false; 
+  bool _sortAscending = false;
   bool get sortAscending => _sortAscending;
-  
+
   bool _isManualSort = false;
   bool get isManualSort => _isManualSort;
 
@@ -352,13 +436,12 @@ class LogProvider extends ChangeNotifier {
     // Toggling sort order re-enables Date sorting and disables Manual sort
     _isManualSort = false;
     box.put('isManualSort', false);
-    
+
     _sortAscending = !_sortAscending;
     box.put('sortAscending', _sortAscending);
     notifyListeners();
   }
 
-  @override
   List<LogEntry> get logs {
     if (_isManualSort) {
       return List.unmodifiable(_logs);
@@ -378,10 +461,11 @@ class LogProvider extends ChangeNotifier {
   bool get locked => _locked;
 
   Future<void> setLocked(bool value) async {
+    if (_locked == value) return;
     _locked = value;
-    await windowManager.setIgnoreMouseEvents(_locked, forward: true);
+    await _applyMouseIgnoring();
     // Update Tray
-    updateTrayMenu(_locked);
+    await updateTrayMenu(_locked);
     notifyListeners();
   }
 
@@ -394,12 +478,22 @@ class LogProvider extends ChangeNotifier {
   bool get tempUnlocked => _tempUnlocked;
 
   Future<void> setTempUnlock(bool unlock) async {
-    if (_tempUnlocked != unlock) {
-      _tempUnlocked = unlock;
-      if (_locked) {
-        await windowManager.setIgnoreMouseEvents(!unlock);
-      }
-      notifyListeners();
+    if (_tempUnlocked == unlock) return;
+    _tempUnlocked = unlock;
+    if (_locked) {
+      await _applyMouseIgnoring();
+    }
+    notifyListeners();
+  }
+
+  /// 穿透状态由 `locked && !tempUnlocked` 单点决定，避免两处各写一次
+  /// `setIgnoreMouseEvents` 造成状态漂移。
+  Future<void> _applyMouseIgnoring() async {
+    final ignore = _locked && !_tempUnlocked;
+    try {
+      await windowManager.setIgnoreMouseEvents(ignore, forward: ignore);
+    } catch (e) {
+      debugLog('切换鼠标穿透失败: $e');
     }
   }
 
@@ -420,7 +514,7 @@ class LogProvider extends ChangeNotifier {
         // Query Registry: HKCU\Software\SuspensionNote -> InstallLanguage
         final result = Process.runSync('reg', [
           'query',
-          'HKCU\\Software\\SuspensionNote',
+          r'HKCU\Software\SuspensionNote',
           '/v',
           'InstallLanguage'
         ]);
@@ -432,7 +526,7 @@ class LogProvider extends ChangeNotifier {
           return 'zh';
         }
       } catch (e) {
-        debugPrint('Failed to read registry: $e');
+        debugLog('读取安装语言失败: $e');
       }
     }
     return 'zh'; // Default to Chinese if detection fails

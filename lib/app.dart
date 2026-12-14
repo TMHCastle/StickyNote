@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+
 import 'pages/floating_overlay.dart';
-import 'pages/edit_page.dart';
-// import 'pages/settings_page.dart';
+import 'utils/app_strings.dart';
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -10,6 +10,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      onGenerateTitle: (ctx) => AppStrings.get(ctx, 'title'),
       theme: ThemeData(
         brightness: Brightness.dark,
         fontFamily: 'SourceHanSans',
@@ -18,8 +19,6 @@ class MyApp extends StatelessWidget {
       initialRoute: '/',
       routes: {
         '/': (_) => const FloatingOverlay(),
-        '/edit': (_) => const EditPage(),
-        // '/settings': (_) => const SettingsPage(), // removed
       },
     );
   }

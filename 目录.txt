@@ -1,133 +1,80 @@
-floating_log_app/
-│
-├─ pubspec.yaml                 # Flutter 依赖管理
-├─ README.md
-├─ windows/                     # Windows 构建文件夹（Flutter 自动生成）
-│
-├─ lib/
-│   ├─ main.dart                # 项目入口
-│   ├─ app.dart                 # MaterialApp 或顶层路由配置
-│   ├─ models/
-│   │   └─ log_entry.dart       # 日志数据模型
-│   │
-│   ├─ pages/
-│   │   ├─ floating_overlay.dart # 悬浮窗口界面
-│   │   └─ edit_page.dart        # 编辑页面
-│   │
-│   ├─ providers/
-│   │   └─ log_provider.dart    # 状态管理（悬浮窗口和编辑页面共享数据）
-│   │
-│   ├─ widgets/
-│   │   ├─ log_item_widget.dart  # 日志条目显示
-│   │   └─ floating_control_button.dart # 悬浮按钮控件
-│   │
-│   ├─ utils/
-│   │   ├─ storage_util.dart    # 本地存储读写（Hive/JSON）
-│   │   └─ window_util.dart     # Windows API 调用（点击穿透/透明度等）
-│
-└─ assets/
-    ├─ icons/
-    │   └─ control_icon.png     # 悬浮按钮图标
-    └─ fonts/
-        └─ # 可选字体
+悬浮笔记（Suspension Note）· 文件说明
+========================================
 
+本文件说明各源码文件的职责。目录总览见 README.md。
 
+入口与顶层
+----------
+lib/main.dart
+  启动顺序：单实例锁 → Hive 初始化 → 读回窗口状态并夹取进可见屏幕
+  → windowManager 建窗（无边框 / 置顶 / 最小尺寸）→ 托盘 → runApp。
+  同时提供两个降级界面：AlreadyRunningApp（已有实例）、InitFailureApp（初始化失败）。
 
-1. main.dart
+lib/app.dart
+  MaterialApp，唯一路由 '/' → FloatingOverlay。
 
-初始化 Flutter
+数据模型
+--------
+lib/models/log_entry.dart
+  单条便签。注意 copyWith 的 clearColor / clearBackgroundColor：
+  `null` 表示"不修改"，想清空颜色必须显式传 true。
 
-初始化 window_manager 插件（半透明 + Always-on-top）
+lib/models/category_model.dart
+  标签（名称 + ARGB 颜色）。
 
-初始化 Hive/本地存储
+状态与持久化
+------------
+lib/providers/log_provider.dart
+  唯一的状态中心：便签增删改、拖动排序、标签增删改（含重名/空名/最后一个标签的保护）、
+  外观设置、窗口位置、锁定与穿透。所有写操作同步落到 Hive。
+  - defaultCategory：列表第一个标签；"默认"标签可以改名，但新便签永远落在存在的标签上。
+  - flush()：退出前把待写数据刷盘。
 
-加载顶层 Widget（app.dart）
+服务
+----
+lib/services/single_instance.dart
+  跨进程单实例锁（RandomAccessFile.lock）。抢不到锁 = 已有实例在跑；
+  锁文件本身不可用时放行（宁可多开一次，也不要打不开）。
 
-2. app.dart
+lib/services/mouse_polling_service.dart
+  锁定穿透状态下每 300ms 检查鼠标是否停在解锁按钮热区上，
+  用单次 getBounds() 取窗口位置与尺寸。
 
-MaterialApp 或 WidgetsApp
+监听器
+------
+lib/listener/save_window_listener.dart
+  窗口移动/缩放后保存位置与大小。拖动过程中合并为 400ms 一次写盘。
 
-路由配置：
+lib/listener/tray_manager_helper.dart
+  托盘图标（绝对路径，安装后在 data\flutter_assets\assets\ 下）与菜单：
+  锁定 / 显示隐藏 / 置顶 / 重置窗口位置 / 退出。退出前会调用 onBeforeQuit 刷盘。
 
-/ → 悬浮窗口 FloatingOverlay
+页面与控件
+----------
+lib/pages/floating_overlay.dart
+  悬浮窗主体：背景（模糊 + 图片/纯色）、便签列表（可拖动排序）、
+  左上角锁定按钮、右上角设置按钮、设置/编辑弹层。
+  编辑弹层默认出现在被点便签下方，贴近窗口底部时自动翻到上方。
 
-/edit → 编辑页面 EditPage
+lib/widgets/log_item_widget.dart
+  单条便签：完成勾选框、标签徽标（默认标签不显示）、正文、编辑入口。
 
-3. models/log_entry.dart
-class LogEntry {
-  String id;
-  String title;
-  bool done;
+lib/widgets/log_editor_popup.dart
+  新增/编辑便签：正文、标签下拉、标签颜色、文字颜色、背景色（支持重置）、保存。
 
-  LogEntry({required this.id, required this.title, this.done = false});
+lib/widgets/settings_popup.dart
+  设置面板：语言、排序方式、字号、背景不透明度、背景图、背景色、
+  标签管理（增删改，重名会被拦下）、高级（便签不透明度、控件不透明度）。
 
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'done': done};
-  factory LogEntry.fromJson(Map<String, dynamic> json) =>
-      LogEntry(id: json['id'], title: json['title'], done: json['done']);
-}
+lib/widgets/three_bar_color_picker.dart
+  HSV（色相/饱和度）+ Alpha 三段色条调色板。
 
-4. providers/log_provider.dart
+lib/widgets/custom_reorderable_listener.dart
+  长按 300ms 才开始拖动的排序把手（避免误触）。
 
-管理日志列表状态（ChangeNotifier）
-
-编辑页面/悬浮窗口共享
-
-更新后调用 notifyListeners() 更新 UI
-
-5. pages/floating_overlay.dart
-
-半透明窗口
-
-ListView 显示日志条目
-
-悬浮按钮控制：
-
-透明度滑块
-
-点击穿透切换（调用 window_util.dart）
-
-6. pages/edit_page.dart
-
-日志编辑界面
-
-添加/删除/修改日志
-
-修改实时同步到 log_provider → 悬浮窗口
-
-7. widgets/log_item_widget.dart
-
-单条日志条目显示
-
-勾选框 + 文本
-
-完成任务可淡化或划线显示
-
-8. widgets/floating_control_button.dart
-
-悬浮按钮组件
-
-支持拖动 + 点击
-
-打开编辑页面/切换点击穿透/调整透明度
-
-9. utils/storage_util.dart
-
-封装本地数据存储
-
-读取/写入 JSON 或 Hive
-
-10. utils/window_util.dart
-
-Windows API 调用：
-
-设置点击穿透（WS_EX_TRANSPARENT）
-
-设置透明度
-
-可通过 ffi 调用 Win32 API
-
-11. assets/
-
-图标、字体资源
-
-控制按钮图标放在 icons/ 方便悬浮窗口使用
+工具
+----
+lib/utils/app_info.dart      产品名、默认/最小窗口尺寸、状态目录名。
+lib/utils/app_strings.dart   中英文文案；raw(key, locale) 供 widget 树之外使用（托盘菜单）。
+lib/utils/debug_log.dart     统一日志入口（release 下不输出，逻辑不被裁剪）。
+lib/utils/window_bounds.dart 还原窗口位置时，按显示器可见区域夹取，避免窗口跑到屏幕外。

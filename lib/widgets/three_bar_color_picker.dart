@@ -28,7 +28,7 @@ class _ThreeBarColorPickerState extends State<ThreeBarColorPicker> {
     _hue = hsv.hue;
     _saturation = hsv.saturation;
     _value = hsv.value;
-    _opacity = widget.color.opacity;
+    _opacity = widget.color.a;
   }
 
   @override
@@ -39,11 +39,11 @@ class _ThreeBarColorPickerState extends State<ThreeBarColorPicker> {
       if ((hsv.hue - _hue).abs() > 1 ||
           (hsv.saturation - _saturation).abs() > 0.01 ||
           (hsv.value - _value).abs() > 0.01 ||
-          (widget.color.opacity - _opacity).abs() > 0.01) {
+          (widget.color.a - _opacity).abs() > 0.01) {
         _hue = hsv.hue;
         _saturation = hsv.saturation;
         _value = hsv.value;
-        _opacity = widget.color.opacity;
+        _opacity = widget.color.a;
       }
     }
   }
@@ -166,7 +166,7 @@ class _ThreeBarColorPickerState extends State<ThreeBarColorPicker> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${AppStrings.get(context, 'hexLabel')}: #${currentColor.value.toRadixString(16).toUpperCase().padLeft(8, '0')}',
+                    '${AppStrings.get(context, 'hexLabel')}: #${currentColor.toARGB32().toRadixString(16).toUpperCase().padLeft(8, '0')}',
                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                   Text(

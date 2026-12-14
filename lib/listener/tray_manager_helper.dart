@@ -1,58 +1,92 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:tray_manager/tray_manager.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../utils/app_info.dart';
+import '../utils/app_strings.dart';
+import '../utils/debug_log.dart';
 
 // Callback definitions
 typedef OnLockToggle = void Function();
 
 /// Tray Helper: Stateless, driven by external calls
 class TrayManagerHelper {
-  
   static OnLockToggle? onLockToggle;
 
-  /// Init Tray
-  static Future<void> init(OnLockToggle onToggle) async {
+  /// 退出前的收尾（把 Hive 里待写的数据刷盘），由 main 注入
+  static Future<void> Function()? onBeforeQuit;
+
+  static Future<void> init({
+    required OnLockToggle onToggle,
+    Future<void> Function()? onBeforeQuit,
+  }) async {
     onLockToggle = onToggle;
+    TrayManagerHelper.onBeforeQuit = onBeforeQuit;
     try {
       final iconPath = await _getIconPath();
+      debugLog('[Tray] 图标: $iconPath');
       await trayManager.setIcon(iconPath);
-      await trayManager.setToolTip('浮动日志工具');
+      await trayManager.setToolTip(AppInfo.appName);
 
       // Add listener
       trayManager.addListener(_MyTrayListener());
-
     } catch (e, stackTrace) {
-      debugPrint('[Tray] 初始化失败: $e');
-      debugPrint(stackTrace.toString());
+      debugLog('[Tray] 初始化失败: $e\n$stackTrace');
     }
   }
 
+  static String get _sep => Platform.pathSeparator;
+
+  /// 托盘图标必须是**绝对路径**。
+  ///
+  /// `LoadImage(..., LR_LOADFROMFILE)` 按进程当前工作目录解析相对路径，而安装后
+  /// 工作目录是安装目录（只有 `data\`，没有 `assets\`），相对路径必然失败，
+  /// 结果是托盘图标为 NULL —— 菜单点不到，无边框窗口又没有关闭按钮，
+  /// 用户只能去任务管理器杀进程。
   static Future<String> _getIconPath() async {
-    try {
-      if (Platform.isWindows) {
-        final base = Directory.current.path;
-        final candidates = [
-          '$base\\assets\\icon_16x16.ico',
-          '$base\\assets\\icon.ico',
-          'assets/icon_16x16.ico',
-        ];
-        for (final path in candidates) {
-          if (await File(path).exists()) {
-            return path;
-          }
-        }
-        return 'assets/icon_16x16.ico';
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final candidates = <String>[
+      // 1) 安装后的真实位置（flutter 会把 assets 打进 data/flutter_assets）
+      '$exeDir${_sep}data${_sep}flutter_assets${_sep}assets${_sep}icon_16x16.ico',
+      // 2) 绿色版：图标与 exe 同级
+      '$exeDir${_sep}assets${_sep}icon_16x16.ico',
+      // 3) 开发态：flutter run 的 CWD 是项目根
+      '${Directory.current.path}${_sep}assets${_sep}icon_16x16.ico',
+    ];
+    for (final path in candidates) {
+      try {
+        if (await File(path).exists()) return path;
+      } catch (_) {
+        // 权限/路径异常：继续试下一个
       }
-      return 'assets/icon_16x16.png';
-    } catch (e) {
-      return 'assets/icon_16x16.png';
     }
+    debugLog('[Tray] 未找到图标文件，按安装路径兜底: ${candidates.first}');
+    return candidates.first;
   }
 }
 
-/// Global function to update menu from Provider
-Future<void> updateTrayMenu(bool isLocked) async {
+// ---------------------------------------------------------------------------
+// 菜单
+// ---------------------------------------------------------------------------
+
+/// 最近一次的锁定状态与语言，供 `refreshTrayMenu()` 复用
+bool _lastLocked = false;
+String _lastLocale = 'zh';
+
+/// 全局函数 to update menu from Provider
+Future<void> updateTrayMenu(bool isLocked, {String? locale}) async {
+  _lastLocked = isLocked;
+  if (locale != null) _lastLocale = locale;
+  await refreshTrayMenu();
+}
+
+/// 只重建菜单，不改锁定状态（显示/隐藏、置顶切换后调用，避免菜单文案过时）
+Future<void> refreshTrayMenu() async {
   try {
     final isVisible = await windowManager.isVisible();
     final isAlwaysOnTop = await windowManager.isAlwaysOnTop();
@@ -61,71 +95,57 @@ Future<void> updateTrayMenu(bool isLocked) async {
       items: [
         MenuItem(
           key: 'toggle_lock',
-          label: isLocked ? '🔒 解锁窗口' : '🔓 锁定窗口',
+          label: AppStrings.raw(_lastLocked ? 'unlockWindow' : 'lockWindow',
+              _lastLocale),
         ),
         MenuItem.separator(),
         MenuItem(
           key: 'show_hide',
-          label: isVisible ? '👁️ 隐藏窗口' : '👁️ 显示窗口',
+          label: AppStrings.raw(
+              isVisible ? 'hideWindow' : 'showWindow', _lastLocale),
         ),
         MenuItem.separator(),
         MenuItem(
           key: 'always_top',
-          label: isAlwaysOnTop ? '📌 取消置顶' : '📌 置顶窗口',
+          label: AppStrings.raw(
+              isAlwaysOnTop ? 'cancelAlwaysOnTop' : 'alwaysOnTop', _lastLocale),
+        ),
+        MenuItem.separator(),
+        MenuItem(
+          key: 'reset_position',
+          label: AppStrings.raw('resetWindowPosition', _lastLocale),
         ),
         MenuItem.separator(),
         MenuItem(
           key: 'exit_app',
-          label: '❌ 退出程序',
+          label: AppStrings.raw('quitApp', _lastLocale),
         ),
       ],
     );
 
     await trayManager.setContextMenu(menu);
   } catch (e) {
-    debugPrint('[Tray] 更新菜单失败: $e');
+    debugLog('[Tray] 更新菜单失败: $e');
   }
 }
 
 class _MyTrayListener with TrayListener {
-  
   @override
   void onTrayIconMouseDown() async {
     final visible = await windowManager.isVisible();
     if (visible) {
-      windowManager.hide();
+      await windowManager.hide();
     } else {
-      windowManager.show();
-      windowManager.focus();
+      await windowManager.show();
+      await windowManager.focus();
     }
-    // Update menu to reflect visibility
-    // We don't have lock state here easily, but usually it doesn't change on visibility toggle
-    // Ideally we should ask provider, but this simple toggle is fine.
-    // Optimization: We could store last known lock state in a static var if needed,
-    // but usually Provider will update menu when state changes.
-    // For visibility, we might want to trigger a menu refresh.
-    // But `updateTrayMenu` requires `isLocked`.
-    // Let's just leave it, menu update happens on right click anyway.
+    // 菜单里的"隐藏/显示窗口"要跟着变，否则下次右键看到的是旧文案
+    await refreshTrayMenu();
   }
 
   @override
   Future<void> onTrayIconRightMouseDown() async {
-    // When right clicking, we want to ensure menu is up to date.
-    // But we need `isLocked` state.
-    // Since `updateTrayMenu` is called whenever lock changes, the menu SHOULD be correct.
-    // However, visibility or alwaysOnTop might have changed.
-    // We can't easily get `isLocked` here without coupling.
-    // So we assume the LAST set menu is correct for Lock,
-    // but we might want to refresh Visibility/Top.
-    //
-    // Actually, `trayManager.popUpContextMenu()` shows the *current set* menu.
-    // If we want dynamic updates on right click (e.g. for visibility), we need to know `isLocked`.
-    // We can rely on `LogProvider` updating the menu whenever ANY relevant state changes.
-    // `LogProvider` handles Lock.
-    // Does it handle Visibility? No.
-    // But Visibility is usually handled by Tray.
-
-    // Simplification: Just pop up.
+    await refreshTrayMenu();
     await trayManager.popUpContextMenu();
   }
 
@@ -144,14 +164,57 @@ class _MyTrayListener with TrayListener {
           await windowManager.show();
           await windowManager.focus();
         }
+        await refreshTrayMenu();
         break;
       case 'always_top':
         final isTop = await windowManager.isAlwaysOnTop();
         await windowManager.setAlwaysOnTop(!isTop);
+        await refreshTrayMenu();
+        break;
+      case 'reset_position':
+        await _resetWindowPosition();
         break;
       case 'exit_app':
-        await trayManager.destroy();
-        exit(0);
+        await _quitApp();
+        break;
     }
   }
+}
+
+/// 把窗口拉回主屏中央并复位尺寸 —— 窗口跑到屏幕外时的唯一救生索
+Future<void> _resetWindowPosition() async {
+  try {
+    final primary = await screenRetriever.getPrimaryDisplay();
+    final area = (primary.visiblePosition ?? Offset.zero) &
+        (primary.visibleSize ?? primary.size);
+    final width = math.min(AppInfo.defaultWidth, area.width);
+    final height = math.min(AppInfo.defaultHeight, area.height);
+    await windowManager.setBounds(Rect.fromLTWH(
+      area.left + (area.width - width) / 2,
+      area.top + (area.height - height) / 2,
+      width,
+      height,
+    ));
+    await windowManager.show();
+    await windowManager.focus();
+  } catch (e) {
+    debugLog('[Tray] 重置窗口位置失败: $e');
+  }
+}
+
+/// 正常退出：先把 Hive 待写数据刷盘，再拆窗口，最后 exit。
+/// 直接 `exit(0)` 会让最后一次编辑有概率丢失。
+Future<void> _quitApp() async {
+  try {
+    await TrayManagerHelper.onBeforeQuit?.call();
+  } catch (e) {
+    debugLog('[Tray] 退出前刷盘失败: $e');
+  }
+  try {
+    await trayManager.destroy();
+  } catch (_) {}
+  try {
+    await windowManager.destroy();
+  } catch (_) {}
+  exit(0);
 }

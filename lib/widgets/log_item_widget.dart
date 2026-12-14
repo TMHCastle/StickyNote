@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../models/log_entry.dart';
+
 import '../models/category_model.dart';
+import '../models/log_entry.dart';
 import '../providers/log_provider.dart';
 
 class LogItemWidget extends StatelessWidget {
@@ -21,38 +22,39 @@ class LogItemWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.read<LogProvider>();
-    
+
     // Find CategoryModel
     final categoryName = log.category;
-    final categoryModel = provider.categories.firstWhere(
-      (c) => c.name == categoryName,
-      orElse: () =>
-          CategoryModel(name: categoryName, colorValue: Colors.grey.value),
-    );
+    final categoryModel = provider.categoryOf(categoryName) ??
+        CategoryModel(
+            name: categoryName, colorValue: Colors.grey.toARGB32());
+
+    // 默认标签不显示徽标（"默认"标签允许改名，所以按"当前默认标签"判断，而不是写死 '默认'）
+    final showTag = categoryName.isNotEmpty &&
+        !provider.isDefaultCategory(categoryName);
 
     // Compute text color
     final tagBgColor = Color(categoryModel.colorValue);
     final tagTextColor =
         tagBgColor.computeLuminance() > 0.5 ? Colors.black : Colors.white;
 
-    final baseColor = log.backgroundColor != null
-        ? Color(log.backgroundColor!)
-        : Colors.white;
+    final baseColor =
+        log.backgroundColor != null ? Color(log.backgroundColor!) : Colors.white;
+    final isLightBg = baseColor.computeLuminance() > 0.5;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(
-          horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: baseColor.withOpacity(baseColor.opacity * noteOpacity),
+        color: baseColor.withValues(alpha: baseColor.a * noteOpacity),
         borderRadius: BorderRadius.circular(8),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 4,
               offset: const Offset(0, 2)),
         ],
-        border: Border.all(color: Colors.white.withOpacity(0.1), width: 1),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1), width: 1),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center, // Main row centered
@@ -66,13 +68,11 @@ class LogItemWidget extends StatelessWidget {
               child: Checkbox(
                 value: log.done,
                 onChanged: (val) {
-                  final updatedLog = log.copyWith(done: val);
-                  provider.updateLog(updatedLog);
+                  if (val == null) return;
+                  provider.updateLog(log.copyWith(done: val));
                 },
                 side: BorderSide(
-                    color: baseColor.computeLuminance() > 0.5
-                        ? Colors.black45
-                        : Colors.white60,
+                    color: isLightBg ? Colors.black45 : Colors.white60,
                     width: 1.5),
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(4)),
@@ -85,48 +85,41 @@ class LogItemWidget extends StatelessWidget {
           // 2. Main Content & Tag
           Expanded(
             child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => onEdit(log),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      if (categoryName != '默认')
-                        Container(
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: tagBgColor,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            categoryName,
-                            style: TextStyle(
-                                fontSize: 10,
-                                color: tagTextColor,
-                                fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      Expanded(
-                        child: Text(
-                          log.title,
-                          style: TextStyle(
-                            decoration:
-                                log.done ? TextDecoration.lineThrough : null,
-                            color: log.color != null
-                                ? Color(log.color!)
-                                : (baseColor.computeLuminance() > 0.5
-                                    ? Colors.black87
-                                    : Colors.white),
-                            fontSize: fontSize,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
+                  if (showTag)
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: tagBgColor,
+                        borderRadius: BorderRadius.circular(4),
                       ),
-                    ],
+                      child: Text(
+                        categoryName,
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: tagTextColor,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  Expanded(
+                    child: Text(
+                      log.title,
+                      style: TextStyle(
+                        decoration:
+                            log.done ? TextDecoration.lineThrough : null,
+                        color: log.color != null
+                            ? Color(log.color!)
+                            : (isLightBg ? Colors.black87 : Colors.white),
+                        fontSize: fontSize,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -139,10 +132,8 @@ class LogItemWidget extends StatelessWidget {
             onTap: () => onEdit(log),
             child: Icon(
               Icons.edit,
-              size: 16, 
-              color: baseColor.computeLuminance() > 0.5
-                  ? Colors.black38
-                  : Colors.white38,
+              size: 16,
+              color: isLightBg ? Colors.black38 : Colors.white38,
             ),
           ),
         ],

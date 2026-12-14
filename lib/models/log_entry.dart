@@ -17,6 +17,8 @@ class LogEntry {
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
+  /// 注意：`color ?? this.color` 这种写法**无法把颜色清空**（传 null 等于不修改）。
+  /// 想还原成默认配色时必须显式传 [clearColor] / [clearBackgroundColor]。
   LogEntry copyWith({
     String? title,
     bool? done,
@@ -24,14 +26,17 @@ class LogEntry {
     int? color,
     int? backgroundColor,
     DateTime? createdAt,
+    bool clearColor = false,
+    bool clearBackgroundColor = false,
   }) {
     return LogEntry(
       id: id,
       title: title ?? this.title,
       done: done ?? this.done,
       category: category ?? this.category,
-      color: color ?? this.color,
-      backgroundColor: backgroundColor ?? this.backgroundColor,
+      color: clearColor ? null : (color ?? this.color),
+      backgroundColor:
+          clearBackgroundColor ? null : (backgroundColor ?? this.backgroundColor),
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -46,15 +51,21 @@ class LogEntry {
         'createdAt': createdAt.toIso8601String(),
       };
 
-  factory LogEntry.fromJson(Map<String, dynamic> json) => LogEntry(
-        id: json['id'],
-        title: json['title'],
-        done: json['done'] ?? false,
-        category: json['category'] ?? '默认',
-        color: json['color'],
-        backgroundColor: json['backgroundColor'],
-        createdAt: json['createdAt'] != null
-            ? DateTime.parse(json['createdAt'])
-            : null,
-      );
+  factory LogEntry.fromJson(Map<String, dynamic> json) {
+    final rawCreatedAt = json['createdAt'];
+    DateTime? createdAt;
+    if (rawCreatedAt is String) {
+      createdAt = DateTime.tryParse(rawCreatedAt);
+    }
+    return LogEntry(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      done: json['done'] == true,
+      category: (json['category'] ?? '默认').toString(),
+      color: json['color'] is int ? json['color'] as int : null,
+      backgroundColor:
+          json['backgroundColor'] is int ? json['backgroundColor'] as int : null,
+      createdAt: createdAt,
+    );
+  }
 }

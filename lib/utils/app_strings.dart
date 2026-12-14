@@ -186,14 +186,75 @@ class AppStrings {
       'zh': 'Alpha', // Or 透明度
       'en': 'Alpha',
     },
+    // ===== 托盘菜单 =====
+    'lockWindow': {
+      'zh': '🔒 锁定窗口',
+      'en': '🔒 Lock Window',
+    },
+    'unlockWindow': {
+      'zh': '🔓 解锁窗口',
+      'en': '🔓 Unlock Window',
+    },
+    'hideWindow': {
+      'zh': '👁️ 隐藏窗口',
+      'en': '👁️ Hide Window',
+    },
+    'showWindow': {
+      'zh': '👁️ 显示窗口',
+      'en': '👁️ Show Window',
+    },
+    'alwaysOnTop': {
+      'zh': '📌 置顶窗口',
+      'en': '📌 Always on Top',
+    },
+    'cancelAlwaysOnTop': {
+      'zh': '📌 取消置顶',
+      'en': '📌 Cancel Always on Top',
+    },
+    'resetWindowPosition': {
+      'zh': '🎯 重置窗口位置',
+      'en': '🎯 Reset Window Position',
+    },
+    'quitApp': {
+      'zh': '❌ 退出程序',
+      'en': '❌ Quit',
+    },
+    // ===== 标签/对话框提示 =====
+    'tagExists': {
+      'zh': '标签名已存在',
+      'en': 'Tag already exists',
+    },
+    'tagNameEmpty': {
+      'zh': '标签名不能为空',
+      'en': 'Tag name cannot be empty',
+    },
+    'cannotRemoveLastTag': {
+      'zh': '至少要保留一个标签',
+      'en': 'Keep at least one tag',
+    },
+    'close': {
+      'zh': '关闭',
+      'en': 'Close',
+    },
+    'alreadyRunning': {
+      'zh': '已经在运行',
+      'en': 'Already running',
+    },
   };
 
   static String get(BuildContext context, String key) {
     try {
       final locale = context.read<LogProvider>().locale;
-      return _localizedValues[key]?[locale] ?? _localizedValues[key]?['zh'] ?? key;
+      return raw(key, locale);
     } catch (_) {
-      return _localizedValues[key]?['zh'] ?? key;
+      return raw(key, 'zh');
     }
+  }
+
+  /// 不依赖 BuildContext 的取词（托盘菜单在 widget 树之外构建）
+  static String raw(String key, String locale) {
+    return _localizedValues[key]?[locale] ??
+        _localizedValues[key]?['zh'] ??
+        key;
   }
 }
