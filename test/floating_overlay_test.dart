@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:provider/provider.dart';
 
-import 'package:floating_log_app/app.dart';
+import 'package:floating_log_app/pages/floating_overlay.dart';
 import 'package:floating_log_app/providers/log_provider.dart';
 
 /// widget 测试里不写盘：`box.put` 是 fire-and-forget 的，
@@ -47,7 +47,12 @@ void main() {
     await tester.pumpWidget(
       ChangeNotifierProvider<LogProvider>.value(
         value: provider,
-        child: const MyApp(),
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+          // 关掉研投看板：测试里不读真实文件、不起定时器
+          home: const FloatingOverlay(enableBoard: false),
+        ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));

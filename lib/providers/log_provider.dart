@@ -56,6 +56,7 @@ class LogProvider extends ChangeNotifier {
     _borderRadius = _readDouble('borderRadius', 12.0);
     _noteBgOpacity = _readDouble('noteBgOpacity', 0.5);
     _textOpacity = _readDouble('textOpacity', 1.0);
+    _boardCollapsed = box.get('boardCollapsed', defaultValue: false) == true;
     _noteBgColor =
         box.get('noteBgColor', defaultValue: Colors.black.toARGB32());
 
@@ -238,6 +239,16 @@ class LogProvider extends ChangeNotifier {
   void setTextOpacity(double v) {
     _textOpacity = v.clamp(0.0, 1.0);
     box.put('textOpacity', _textOpacity);
+    notifyListeners();
+  }
+
+  /// 研投看板是否收起（默认展开）
+  bool _boardCollapsed = false;
+  bool get boardCollapsed => _boardCollapsed;
+  void setBoardCollapsed(bool v) {
+    if (_boardCollapsed == v) return;
+    _boardCollapsed = v;
+    box.put('boardCollapsed', v);
     notifyListeners();
   }
 

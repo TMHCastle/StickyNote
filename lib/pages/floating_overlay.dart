@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -10,16 +11,21 @@ import '../models/log_entry.dart';
 import '../providers/log_provider.dart';
 import '../services/global_hotkeys.dart';
 import '../services/mouse_polling_service.dart';
+import '../services/research_board.dart';
 import '../utils/app_strings.dart';
 import '../utils/contrast.dart';
 import '../widgets/custom_reorderable_listener.dart';
 import '../widgets/hover_builder.dart';
 import '../widgets/log_editor_popup.dart';
 import '../widgets/log_item_widget.dart';
+import '../widgets/research_board_panel.dart';
 import '../widgets/settings_popup.dart';
 
 class FloatingOverlay extends StatefulWidget {
-  const FloatingOverlay({super.key});
+  const FloatingOverlay({super.key, this.enableBoard = true});
+
+  /// 是否启用「研投看板」的自动读取（widget 测试里关掉，避免读真实文件/起定时器）
+  final bool enableBoard;
 
   @override
   State<FloatingOverlay> createState() => _FloatingOverlayState();
@@ -45,6 +51,13 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
 
   /// 全局快捷键「新建便签」的请求计数
   int _wasNewNoteSignal = 0;
+
+  /// 研投看板（观察任务 + 定时提醒）数据，每 60s 刷新一次
+  BoardData? _board;
+  bool _boardLoading = false;
+  Timer? _boardTimer;
+
+  static const Duration _boardInterval = Duration(seconds: 60);
 
   /// 弹出编辑框的估算高度（用于判断放下方还是上方）
   static const double _editorEstimateHeight = 320;
@@ -82,6 +95,40 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
     if (provider.locked) {
       _pollingService?.start();
     }
+
+    // 研投看板：启动即读一次，之后每 60s 刷新
+    if (widget.enableBoard) {
+      _loadBoard();
+      _boardTimer = Timer.periodic(_boardInterval, (_) {
+        _loadBoard();
+      });
+    }
+  }
+
+  Future<void> _loadBoard() async {
+    if (_boardLoading) return;
+    _boardLoading = true;
+    if (mounted) setState(() {});
+    BoardData data;
+    try {
+      data = await ResearchBoardLoader.load();
+    } catch (e) {
+      data = BoardData(
+        dirMissing: false,
+        loadedAt: DateTime.now(),
+        tasks: const [],
+        reminders: const [],
+        tasksUpdatedAt: '',
+        remindersUpdatedAt: '',
+        autoAt: '',
+        errors: ['看板读取失败：$e'],
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _board = data;
+      _boardLoading = false;
+    });
   }
 
   void _onProviderChanged() {
@@ -118,6 +165,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
 
   @override
   void dispose() {
+    _boardTimer?.cancel();
     _provider?.removeListener(_onProviderChanged);
     _pollingService?.stop();
     _scrollController.dispose();
@@ -236,9 +284,25 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
             bottom: 12,
             child: IgnorePointer(
               ignoring: provider.locked,
-              child: provider.logs.isEmpty
-                  ? _buildEmptyState(context, provider, onPanel)
-                  : _buildLogList(context, provider, onPanel),
+              child: Column(
+                children: [
+                  ResearchBoardPanel(
+                    data: _board,
+                    loading: _boardLoading,
+                    collapsed: provider.boardCollapsed,
+                    onToggleCollapsed: () =>
+                        provider.setBoardCollapsed(!provider.boardCollapsed),
+                    onRefresh: _loadBoard,
+                    // 给"观察任务 + 定时提醒"留够高度；窗口矮时面板内部滚动
+                    maxBodyHeight: MediaQuery.sizeOf(context).height * 0.55,
+                  ),
+                  Expanded(
+                    child: provider.logs.isEmpty
+                        ? _buildEmptyState(context, provider, onPanel)
+                        : _buildLogList(context, provider, onPanel),
+                  ),
+                ],
+              ),
             ),
           ),
 

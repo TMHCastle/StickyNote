@@ -306,6 +306,55 @@ class AppStrings {
       'zh': '点击切换升序 / 降序',
       'en': 'Click to toggle ascending / descending',
     },
+    // ===== 研投看板（观察任务 + 定时提醒） =====
+    'boardTitle': {
+      'zh': '研投看板',
+      'en': 'Research Board',
+    },
+    'boardWatch': {
+      'zh': '观察任务',
+      'en': 'Watch Tasks',
+    },
+    'boardReminders': {
+      'zh': '定时提醒',
+      'en': 'Reminders',
+    },
+    'boardDirMissing': {
+      'zh': '未找到研投工作台数据目录',
+      'en': 'Workbench data folder not found',
+    },
+    'boardLoading': {
+      'zh': '读取中…',
+      'en': 'Loading…',
+    },
+    'boardEmpty': {
+      'zh': '暂无任务 / 提醒',
+      'en': 'No tasks or reminders',
+    },
+    'boardNoneDue': {
+      'zh': '无到期 / 命中',
+      'en': 'Nothing due',
+    },
+    'boardHitUnit': {
+      'zh': '命中',
+      'en': 'hit',
+    },
+    'boardRemindUnit': {
+      'zh': '提醒到点',
+      'en': 'due',
+    },
+    'boardRefresh': {
+      'zh': '立即刷新',
+      'en': 'Refresh now',
+    },
+    'boardCollapse': {
+      'zh': '收起',
+      'en': 'Collapse',
+    },
+    'boardExpand': {
+      'zh': '展开',
+      'en': 'Expand',
+    },
   };
 
   static String get(BuildContext context, String key) {
