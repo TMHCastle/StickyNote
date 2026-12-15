@@ -126,6 +126,17 @@ class LogProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ================= 全局快捷键：新建便签 =================
+  int _newNoteSignal = 0;
+
+  /// 每次请求新建便签时自增；悬浮窗监听它来打开"新增"编辑框
+  int get newNoteSignal => _newNoteSignal;
+
+  void requestNewNote() {
+    _newNoteSignal++;
+    notifyListeners();
+  }
+
   // ================= 外观设置 =================
   double _controlOpacity = 1.0;
   double get controlOpacity => _controlOpacity;

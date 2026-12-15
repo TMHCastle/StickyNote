@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 
 import '../models/category_model.dart';
 import '../providers/log_provider.dart';
+import '../services/auto_start.dart';
+import '../services/global_hotkeys.dart';
 import '../utils/app_strings.dart';
 import 'three_bar_color_picker.dart';
 
@@ -19,6 +21,32 @@ class SettingsPopup extends StatefulWidget {
 class _SettingsPopupState extends State<SettingsPopup> {
   bool _isAdvancedExpanded = false;
   bool _isNoteSettingsExpanded = false;
+
+  /// 开机自启当前状态（null = 还在读取）
+  bool? _autoStart;
+  bool _autoStartBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AutoStart.isEnabled().then((v) {
+      if (mounted) setState(() => _autoStart = v);
+    });
+  }
+
+  Future<void> _toggleAutoStart(bool value) async {
+    if (_autoStartBusy) return;
+    setState(() => _autoStartBusy = true);
+    final ok = await AutoStart.setEnabled(value);
+    if (!mounted) return;
+    setState(() {
+      _autoStartBusy = false;
+      if (ok) _autoStart = value;
+    });
+    if (!ok) {
+      _toast(context, AppStrings.get(context, 'autoStartFailed'));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -191,9 +219,56 @@ class _SettingsPopupState extends State<SettingsPopup> {
               )
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+
+          // 开机自启
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(AppStrings.get(context, 'autoStart'),
+                style: TextStyle(color: textColor, fontSize: 13)),
+            value: _autoStart ?? false,
+            onChanged: (_autoStart == null || _autoStartBusy)
+                ? null
+                : _toggleAutoStart,
+            activeColor: Colors.blueAccent,
+          ),
+
+          // 全局快捷键（只读展示）
+          Text(AppStrings.get(context, 'hotkeys'),
+              style: TextStyle(color: textColor, fontSize: 13)),
+          const SizedBox(height: 6),
+          _buildHotkeyRow(context, textColor, GlobalHotkeys.toggleLabel,
+              AppStrings.get(context, 'hotkeyToggleWindow')),
+          const SizedBox(height: 4),
+          _buildHotkeyRow(context, textColor, GlobalHotkeys.newNoteLabel,
+              AppStrings.get(context, 'hotkeyNewNote')),
         ],
       ),
+    );
+  }
+
+  Widget _buildHotkeyRow(
+      BuildContext context, Color textColor, String keys, String action) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Text(keys,
+              style: TextStyle(color: textColor, fontSize: 11)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(action,
+              style: TextStyle(
+                  color: textColor.withValues(alpha: 0.75), fontSize: 11),
+              overflow: TextOverflow.ellipsis),
+        ),
+      ],
     );
   }
 

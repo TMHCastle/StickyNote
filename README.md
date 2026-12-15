@@ -1,20 +1,36 @@
 # Suspension Note / 悬浮笔记
 
-一个常驻桌面最前的便签程序（Windows 10 / 11，64 位）。
+一个常驻桌面最前的悬浮便签程序（Windows 10 / 11，64 位）。
+
+<p align="center">
+  <img src="docs/screenshot.png" width="360" alt="主界面" />
+  <img src="docs/screenshot-quickadd.png" width="360" alt="Ctrl+Alt+M 快速新建" />
+</p>
 
 ## 功能
 
 - 无边框悬浮窗口，始终置顶，可拖动 / 缩放，位置与大小会被记住
 - 鼠标穿透锁定：锁定后点击直接穿透到下层窗口，把鼠标移到左上角解锁按钮即可临时解锁
 - 系统托盘：锁定 / 显示隐藏 / 置顶 / 重置窗口位置 / 退出
-- 便签：勾选完成、标签分类、文字颜色与背景色（可重置为默认）
-- 外观：字号、背景不透明度、背景图片、控件不透明度、标签颜色
+- **全局快捷键**：`Ctrl+Alt+N` 显示/隐藏窗口，`Ctrl+Alt+M` 新建便签（任何程序在前台都生效）
+- **开机自启**：设置面板一键开关（写入 `HKCU\...\Run`，无需管理员权限）
+- 便签：勾选完成、标签分类、文字颜色与背景色（可重置为默认）、删除便签
+- 外观：字号、便签不透明度、文字不透明度、控件不透明度、背景不透明度、背景图片
 - 中英文界面（默认跟随安装语言）
-- 数据本地持久化（Hive），重启不丢
+- 数据本地持久化（Hive），重启不丢；单实例保护，重复启动不会互相覆盖
 
-## 运行环境
+## 安装 / 运行
 
-Windows 10 / 11（64 位）
+- 安装包：从 [Releases](../../releases) 下载 `StickyNote_Setup_x.y.z.exe`
+- 或直接运行 `flutter build windows --release` 后的
+  `build\windows\x64\runner\Release\floating_log_app.exe`
+
+## 快捷键
+
+| 快捷键 | 作用 |
+|---|---|
+| `Ctrl+Alt+N` | 显示 / 隐藏悬浮窗 |
+| `Ctrl+Alt+M` | 新建便签（窗口不在前台时先叫到前面） |
 
 ## 数据与状态文件
 
@@ -22,9 +38,12 @@ Windows 10 / 11（64 位）
 |---|---|
 | 便签数据（Hive） | `%USERPROFILE%\Documents\logbox.hive`（OneDrive 重定向时在 `OneDrive\文档`） |
 | 单实例锁 | `%LOCALAPPDATA%\StickyNote\instance.lock` |
+| 开机自启项 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `StickyNote` |
 
 > 便签数据位置**没有改动**：老版本就在 `文档\logbox.hive`，改目录会让已有便签"消失"。
 > 备份 / 迁移时直接复制这个文件即可。
+>
+> 便携用法：设置环境变量 `STICKYNOTE_DATA_DIR=<目录>` 可让数据读写落在指定目录。
 
 ## 构建
 
@@ -33,6 +52,16 @@ flutter pub get
 flutter build windows --release
 # 产物：build\windows\x64\runner\Release\
 ```
+
+### 打包安装程序（Inno Setup 6）
+
+```bat
+installer\build_installer.bat
+```
+
+它调用 `flutter build windows --release`，再用 `installer\StickyNote.iss` 编译出
+`dist\StickyNote_Setup_<版本>.exe`。安装脚本应用名 `Suspension Note`，
+桌面快捷方式沿用 `StickyNote`，卸载时会顺手清掉开机自启项。
 
 ### 本机（D: 是 exFAT）的三个已知环境坑
 
@@ -54,7 +83,7 @@ flutter build windows --release
 
 ```
 lib/
-├─ main.dart                  # 入口：单实例锁 → Hive → 窗口（含位置夹取）→ 托盘 → runApp
+├─ main.dart                  # 入口：单实例锁 → Hive → 窗口（含位置夹取）→ 托盘 → 全局快捷键 → runApp
 ├─ app.dart                   # MaterialApp（唯一路由：悬浮窗）
 ├─ models/
 │  ├─ log_entry.dart          # 便签模型（copyWith 支持 clearColor / clearBackgroundColor）
@@ -62,17 +91,19 @@ lib/
 ├─ pages/
 │  └─ floating_overlay.dart   # 悬浮窗：列表 + 锁按钮 + 设置/编辑弹层
 ├─ providers/
-│  └─ log_provider.dart       # 状态与持久化（便签 / 标签 / 外观 / 窗口 / 锁定）
+│  └─ log_provider.dart       # 状态与持久化（便签 / 标签 / 外观 / 窗口 / 锁定 / 快捷键信号）
 ├─ services/
 │  ├─ mouse_polling_service.dart  # 锁定穿透时的"悬停解锁"探针
-│  └─ single_instance.dart        # 跨进程单实例锁
+│  ├─ single_instance.dart        # 跨进程单实例锁
+│  ├─ auto_start.dart             # 开机自启（注册表 Run 项）
+│  └─ global_hotkeys.dart         # 全局快捷键（Ctrl+Alt+N / Ctrl+Alt+M）
 ├─ listener/
 │  ├─ save_window_listener.dart   # 窗口位置/大小保存（防抖 400ms）
-│  └─ tray_manager_helper.dart    # 托盘图标与菜单
+│  └─ tray_manager_helper.dart    # 托盘图标与菜单、显示/隐藏窗口
 ├─ widgets/
 │  ├─ log_item_widget.dart        # 单条便签
-│  ├─ log_editor_popup.dart       # 新增 / 编辑便签
-│  ├─ settings_popup.dart         # 设置面板（外观 / 标签 / 高级）
+│  ├─ log_editor_popup.dart       # 新增 / 编辑 / 删除便签
+│  ├─ settings_popup.dart         # 设置面板（基本 / 标签 / 便签设置 / 控件设置）
 │  ├─ three_bar_color_picker.dart # HSV + 透明度调色板
 │  └─ custom_reorderable_listener.dart  # 长按拖动排序
 └─ utils/
@@ -80,8 +111,16 @@ lib/
    ├─ app_strings.dart        # 中英文文案（含托盘菜单）
    ├─ debug_log.dart          # 统一日志（release 下不输出）
    └─ window_bounds.dart      # 还原窗口时的屏幕可见区域夹取
+
+installer/
+├─ StickyNote.iss             # Inno Setup 6 安装脚本
+└─ build_installer.bat        # 一键：构建 release + 编译安装包
 ```
+
+## 许可证
+
+[MIT](LICENSE)
 
 ## 版本
 
-`0.1.3`
+`0.1.4`

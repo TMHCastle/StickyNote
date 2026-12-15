@@ -9,6 +9,7 @@ import 'app.dart';
 import 'listener/save_window_listener.dart';
 import 'listener/tray_manager_helper.dart';
 import 'providers/log_provider.dart';
+import 'services/global_hotkeys.dart';
 import 'services/single_instance.dart';
 import 'utils/app_info.dart';
 import 'utils/debug_log.dart';
@@ -48,7 +49,13 @@ Future<void> main() async {
 
   try {
     // 1. Hive 初始化（数据位置保持不变，避免丢用户已有便签）
-    await Hive.initFlutter();
+    //    设置 STICKYNOTE_DATA_DIR 可指向自定义目录（便携版 / 测试沙盒用）
+    final dataDir = Platform.environment['STICKYNOTE_DATA_DIR']?.trim();
+    if (dataDir != null && dataDir.isNotEmpty) {
+      Hive.init(dataDir);
+    } else {
+      await Hive.initFlutter();
+    }
     await Hive.openBox('logBox');
 
     // Create the Single Instance of LogProvider
@@ -98,6 +105,15 @@ Future<void> main() async {
 
     // Initial sync of tray menu
     await updateTrayMenu(logProvider.locked, locale: logProvider.locale);
+
+    // 全局快捷键：Ctrl+Alt+N 显示/隐藏；Ctrl+Alt+M 新建便签
+    await GlobalHotkeys.register(
+      onToggleWindow: toggleWindowVisibility,
+      onNewNote: () async {
+        await showAndFocusWindow();
+        logProvider.requestNewNote();
+      },
+    );
 
     // 4. 启动 Flutter App
     runApp(

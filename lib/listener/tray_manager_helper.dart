@@ -85,6 +85,31 @@ Future<void> updateTrayMenu(bool isLocked, {String? locale}) async {
   await refreshTrayMenu();
 }
 
+/// 显示并聚焦窗口（托盘菜单、全局快捷键、已有实例提示都用它）
+Future<void> showAndFocusWindow() async {
+  try {
+    await windowManager.show();
+    await windowManager.focus();
+  } catch (e) {
+    debugLog('[Window] 显示窗口失败: $e');
+  }
+}
+
+/// 显示/隐藏切换（全局快捷键 Ctrl+Alt+N）
+Future<void> toggleWindowVisibility() async {
+  try {
+    final visible = await windowManager.isVisible();
+    if (visible) {
+      await windowManager.hide();
+    } else {
+      await showAndFocusWindow();
+    }
+  } catch (e) {
+    debugLog('[Window] 切换显示/隐藏失败: $e');
+  }
+  await refreshTrayMenu();
+}
+
 /// 只重建菜单，不改锁定状态（显示/隐藏、置顶切换后调用，避免菜单文案过时）
 Future<void> refreshTrayMenu() async {
   try {
@@ -132,15 +157,8 @@ Future<void> refreshTrayMenu() async {
 class _MyTrayListener with TrayListener {
   @override
   void onTrayIconMouseDown() async {
-    final visible = await windowManager.isVisible();
-    if (visible) {
-      await windowManager.hide();
-    } else {
-      await windowManager.show();
-      await windowManager.focus();
-    }
     // 菜单里的"隐藏/显示窗口"要跟着变，否则下次右键看到的是旧文案
-    await refreshTrayMenu();
+    await toggleWindowVisibility();
   }
 
   @override
@@ -157,14 +175,7 @@ class _MyTrayListener with TrayListener {
         TrayManagerHelper.onLockToggle?.call();
         break;
       case 'show_hide':
-        final visible = await windowManager.isVisible();
-        if (visible) {
-          await windowManager.hide();
-        } else {
-          await windowManager.show();
-          await windowManager.focus();
-        }
-        await refreshTrayMenu();
+        await toggleWindowVisibility();
         break;
       case 'always_top':
         final isTop = await windowManager.isAlwaysOnTop();

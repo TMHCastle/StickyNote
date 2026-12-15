@@ -256,6 +256,27 @@ class AppStrings {
       'zh': '已经在运行',
       'en': 'Already running',
     },
+    // ===== 开机自启 / 全局快捷键 =====
+    'autoStart': {
+      'zh': '开机自启',
+      'en': 'Start on Login',
+    },
+    'autoStartFailed': {
+      'zh': '设置开机自启失败',
+      'en': 'Failed to update auto-start',
+    },
+    'hotkeys': {
+      'zh': '全局快捷键',
+      'en': 'Global Hotkeys',
+    },
+    'hotkeyToggleWindow': {
+      'zh': '显示 / 隐藏窗口',
+      'en': 'Show / Hide Window',
+    },
+    'hotkeyNewNote': {
+      'zh': '新建便签',
+      'en': 'New Note',
+    },
   };
 
   static String get(BuildContext context, String key) {

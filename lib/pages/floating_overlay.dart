@@ -35,6 +35,9 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   /// 记录上一次的锁定状态，避免 provider 每次 notify 都重置轮询节拍
   bool _wasLocked = false;
 
+  /// 全局快捷键「新建便签」的请求计数
+  int _wasNewNoteSignal = 0;
+
   /// 弹出编辑框的估算高度（用于判断放下方还是上方）
   static const double _editorEstimateHeight = 320;
 
@@ -65,6 +68,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
     );
 
     _wasLocked = provider.locked;
+    _wasNewNoteSignal = provider.newNoteSignal;
     provider.addListener(_onProviderChanged);
     if (provider.locked) {
       _pollingService?.start();
@@ -74,6 +78,17 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   void _onProviderChanged() {
     if (!mounted) return;
     final provider = context.read<LogProvider>();
+
+    // 全局快捷键「新建便签」：计数变了就打开新增编辑框（锁定时先解锁）
+    if (provider.newNoteSignal != _wasNewNoteSignal) {
+      _wasNewNoteSignal = provider.newNoteSignal;
+      if (provider.locked) {
+        provider.setLocked(false);
+      }
+      _openEditor(null);
+      return;
+    }
+
     if (provider.locked == _wasLocked) return;
     _wasLocked = provider.locked;
 

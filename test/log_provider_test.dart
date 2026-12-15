@@ -156,4 +156,18 @@ void main() {
       expect(provider.isManualSort, isFalse);
     });
   });
+
+  group('全局快捷键', () {
+    test('requestNewNote 会让计数自增并通知监听者（悬浮窗据此打开新增框）', () {
+      var notified = 0;
+      provider.addListener(() => notified++);
+
+      final before = provider.newNoteSignal;
+      provider.requestNewNote();
+      provider.requestNewNote();
+
+      expect(provider.newNoteSignal, before + 2);
+      expect(notified, 2);
+    });
+  });
 }
