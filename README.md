@@ -3,8 +3,9 @@
 一个常驻桌面最前的悬浮便签程序（Windows 10 / 11，64 位）。
 
 <p align="center">
-  <img src="docs/screenshot.png" width="360" alt="主界面" />
-  <img src="docs/screenshot-quickadd.png" width="360" alt="Ctrl+Alt+M 快速新建" />
+  <img src="docs/screenshot.png" width="300" alt="主界面" />
+  <img src="docs/screenshot-quickadd.png" width="300" alt="Ctrl+Alt+M 快速新建" />
+  <img src="docs/screenshot-settings.png" width="300" alt="设置面板" />
 </p>
 
 ## 功能
@@ -123,4 +124,4 @@ installer/
 
 ## 版本
 
-`0.1.4`
+`0.1.5`

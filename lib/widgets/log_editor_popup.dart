@@ -62,7 +62,7 @@ class _LogEditorPopupState extends State<LogEditorPopup> {
       constraints: const BoxConstraints(minHeight: 200, maxWidth: 360),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E).withValues(alpha: 0.95), // Premium Dark
+        color: const Color(0xFF1B1D21).withValues(alpha: 0.97),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white12),
         boxShadow: [

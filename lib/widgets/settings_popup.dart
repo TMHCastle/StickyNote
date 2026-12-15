@@ -55,20 +55,23 @@ class _SettingsPopupState extends State<SettingsPopup> {
     final textColor = _adaptiveTextColor(backgroundColor);
 
     final popupBgColor =
-        Colors.black.withValues(alpha: provider.bgOpacity.clamp(0.5, 0.9));
+        Color.lerp(const Color(0xFF16181C), const Color(0xFF1F2226),
+            provider.bgOpacity.clamp(0.0, 1.0))!
+            .withValues(alpha: 0.97);
 
     return Container(
       // 宽度跟随窗口（外层 Positioned 左右各留 16），窗口拖窄也不会被裁
       constraints: const BoxConstraints(maxWidth: 340, maxHeight: 600),
       decoration: BoxDecoration(
+        // 面板必须近乎不透明：否则底下的便签文字会透上来，看着像糊成一团
         color: popupBgColor,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.3), width: 1),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1),
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
               color: Colors.black.withValues(alpha: 0.5),
-              blurRadius: 15,
-              offset: const Offset(0, 5)),
+              blurRadius: 18,
+              offset: const Offset(0, 6)),
         ],
       ),
       child: SingleChildScrollView(
@@ -186,34 +189,46 @@ class _SettingsPopupState extends State<SettingsPopup> {
 
           // Sort Order
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(AppStrings.get(context, 'sortOrder'),
-                  style: TextStyle(color: textColor, fontSize: 13)),
-              GestureDetector(
-                onTap: provider.toggleSortOrder,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.white30),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                          provider.sortAscending
-                              ? Icons.arrow_upward
-                              : Icons.arrow_downward,
-                          size: 14,
-                          color: textColor),
-                      const SizedBox(width: 4),
-                      Text(
-                          provider.sortAscending
-                              ? AppStrings.get(context, 'oldestFirst')
-                              : AppStrings.get(context, 'newestFirst'),
-                          style: TextStyle(color: textColor, fontSize: 12)),
-                    ],
+              Expanded(
+                child: Text(AppStrings.get(context, 'sortOrder'),
+                    style: TextStyle(color: textColor, fontSize: 13),
+                    overflow: TextOverflow.ellipsis),
+              ),
+              Tooltip(
+                message: AppStrings.get(context,
+                    provider.isManualSort ? 'sortTipManual' : 'sortTipDate'),
+                waitDuration: const Duration(milliseconds: 600),
+                child: GestureDetector(
+                  onTap: provider.toggleSortOrder,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.white30),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                            provider.isManualSort
+                                ? Icons.drag_indicator
+                                : (provider.sortAscending
+                                    ? Icons.arrow_upward
+                                    : Icons.arrow_downward),
+                            size: 14,
+                            color: textColor),
+                        const SizedBox(width: 4),
+                        Text(
+                            provider.isManualSort
+                                ? AppStrings.get(context, 'manualSort')
+                                : (provider.sortAscending
+                                    ? AppStrings.get(context, 'oldestFirst')
+                                    : AppStrings.get(context, 'newestFirst')),
+                            style: TextStyle(color: textColor, fontSize: 12)),
+                      ],
+                    ),
                   ),
                 ),
               )
@@ -282,8 +297,8 @@ class _SettingsPopupState extends State<SettingsPopup> {
         children: [
           // Font Size
           _buildSlider(
-            label:
-                '${AppStrings.get(context, 'noteFontSize')} (${provider.fontSize.toInt()})',
+            label: AppStrings.get(context, 'noteFontSize'),
+            valueText: '${provider.fontSize.toInt()}',
             value: provider.fontSize,
             min: 10,
             max: 30,
@@ -296,6 +311,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
           // Note Opacity
           _buildSlider(
             label: AppStrings.get(context, 'noteOpacity'),
+            valueText: '${(provider.noteBgOpacity * 100).round()}%',
             value: provider.noteBgOpacity,
             min: 0.0,
             max: 1.0,
@@ -308,6 +324,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
           // Text Opacity
           _buildSlider(
             label: AppStrings.get(context, 'textOpacity'),
+            valueText: '${(provider.textOpacity * 100).round()}%',
             value: provider.textOpacity,
             min: 0.1,
             max: 1.0,
@@ -412,6 +429,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
           // Control Opacity
           _buildSlider(
             label: AppStrings.get(context, 'controlOpacity'),
+            valueText: '${(provider.controlOpacity * 100).round()}%',
             value: provider.controlOpacity,
             min: 0.1,
             max: 1.0,
@@ -423,6 +441,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
           // Bg Opacity
           _buildSlider(
             label: AppStrings.get(context, 'bgOpacity'),
+            valueText: '${(provider.bgOpacity * 100).round()}%',
             value: provider.bgOpacity,
             min: 0.0,
             max: 1.0,
@@ -523,11 +542,24 @@ class _SettingsPopupState extends State<SettingsPopup> {
     required double max,
     required ValueChanged<double> onChanged,
     required Color textColor,
+    String? valueText,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(color: textColor, fontSize: 13)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(color: textColor, fontSize: 13),
+                  overflow: TextOverflow.ellipsis),
+            ),
+            if (valueText != null)
+              Text(valueText,
+                  style: TextStyle(
+                      color: textColor.withValues(alpha: 0.65), fontSize: 12)),
+          ],
+        ),
         SizedBox(
           height: 30,
           child: Slider(
@@ -554,7 +586,11 @@ class _SettingsPopupState extends State<SettingsPopup> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(color: textColor, fontSize: 13)),
+        Expanded(
+          child: Text(label,
+              style: TextStyle(color: textColor, fontSize: 13),
+              overflow: TextOverflow.ellipsis),
+        ),
         DropdownButton<String>(
           dropdownColor: Colors.grey[900],
           value: value,
@@ -563,6 +599,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
           underline: Container(),
           iconEnabledColor: textColor,
           isDense: true,
+          style: TextStyle(color: textColor, fontSize: 13),
         )
       ],
     );

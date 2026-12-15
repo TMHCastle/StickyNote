@@ -277,6 +277,35 @@ class AppStrings {
       'zh': '新建便签',
       'en': 'New Note',
     },
+    // ===== 界面提示 =====
+    'emptyTitle': {
+      'zh': '还没有便签',
+      'en': 'No notes yet',
+    },
+    'emptySubtitle': {
+      'zh': '点击下方「新增日志」，或按 Ctrl+Alt+M 记一条',
+      'en': 'Tap Add Log below, or press Ctrl+Alt+M',
+    },
+    'lockTip': {
+      'zh': '锁定后点击穿透窗口，悬停此按钮可临时解锁',
+      'en': 'Lock: clicks pass through the window. Hover this button to unlock temporarily.',
+    },
+    'unlockTip': {
+      'zh': '点击解锁',
+      'en': 'Click to unlock',
+    },
+    'manualSort': {
+      'zh': '手动排序',
+      'en': 'Manual',
+    },
+    'sortTipManual': {
+      'zh': '当前为拖动排序 · 点击恢复按日期排序',
+      'en': 'Manual order · click to restore date order',
+    },
+    'sortTipDate': {
+      'zh': '点击切换升序 / 降序',
+      'en': 'Click to toggle ascending / descending',
+    },
   };
 
   static String get(BuildContext context, String key) {

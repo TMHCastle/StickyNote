@@ -7,9 +7,11 @@ import 'package:window_manager/window_manager.dart';
 
 import '../models/log_entry.dart';
 import '../providers/log_provider.dart';
+import '../services/global_hotkeys.dart';
 import '../services/mouse_polling_service.dart';
 import '../utils/app_strings.dart';
 import '../widgets/custom_reorderable_listener.dart';
+import '../widgets/hover_builder.dart';
 import '../widgets/log_editor_popup.dart';
 import '../widgets/log_item_widget.dart';
 import '../widgets/settings_popup.dart';
@@ -23,6 +25,7 @@ class FloatingOverlay extends StatefulWidget {
 
 class _FloatingOverlayState extends State<FloatingOverlay> {
   final GlobalKey _lockButtonKey = GlobalKey();
+  final ScrollController _scrollController = ScrollController();
   MousePollingService? _pollingService;
 
   bool _showSettings = false;
@@ -111,6 +114,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   void dispose() {
     context.read<LogProvider>().removeListener(_onProviderChanged);
     _pollingService?.stop();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -167,9 +171,10 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                   filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                   child: Container(
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(provider.borderRadius),
-                      border:
-                          Border.all(color: Colors.white.withValues(alpha: 0.1), width: 1),
+                      borderRadius:
+                          BorderRadius.circular(provider.borderRadius),
+                      border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.1), width: 1),
                       image: hasImage
                           ? DecorationImage(
                               image: FileImage(File(provider.backgroundImage!)),
@@ -189,101 +194,15 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
             ),
           ),
 
-          // ===== Log List + Footer Button =====
+          // ===== Log List / Empty State =====
           Positioned.fill(
             top: 52,
             bottom: 12,
             child: IgnorePointer(
               ignoring: provider.locked,
-              child: ReorderableListView.builder(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                // Disable default handles to control which items are draggable
-                buildDefaultDragHandles: false,
-                onReorder: provider.reorderLogs,
-                itemCount: provider.logs.length + 1, // +1 for Add Button
-                itemBuilder: (context, index) {
-                  if (index == provider.logs.length) {
-                    // === Footer: Add Button ===
-                    // Not wrapped in ReorderableDragStartListener -> Not Draggable
-                    return Opacity(
-                      key: const ValueKey('add_button_footer'),
-                      opacity: provider.controlOpacity,
-                      child: Container(
-                        margin: const EdgeInsets.only(top: 8, bottom: 20),
-                        alignment: Alignment.center,
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            onTap: () => _openEditor(null),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(20),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.1),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.2)),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.add_circle,
-                                          size: 16,
-                                          color: Colors.white
-                                              .withValues(alpha: 0.9)),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        AppStrings.get(context, 'addLog'),
-                                        style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-
-                  final log = provider.logs[index];
-                  // Wrapped in listener -> Draggable
-                  return CustomReorderableDelayedDragStartListener(
-                    key: ValueKey(log.id),
-                    index: index,
-                    child: Builder(
-                      builder: (ctx) => LogItemWidget(
-                        log: log,
-                        noteOpacity: provider.noteBgOpacity,
-                        fontSize: provider.fontSize,
-                        textOpacity: provider.textOpacity,
-                        controlOpacity: provider.controlOpacity,
-                        onEdit: (l) {
-                          final box = ctx.findRenderObject() as RenderBox?;
-                          if (box == null || !box.hasSize) {
-                            _openEditor(l);
-                            return;
-                          }
-                          _openEditor(
-                            l,
-                            anchor: box.localToGlobal(Offset.zero) & box.size,
-                          );
-                        },
-                      ),
-                    ),
-                  );
-                },
-              ),
+              child: provider.logs.isEmpty
+                  ? _buildEmptyState(context, provider)
+                  : _buildLogList(context, provider),
             ),
           ),
 
@@ -332,104 +251,96 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               ),
             ),
 
-          // ===== Top Left Lock Button =====
+          // ===== Top Bar (整条可拖动) =====
           Positioned(
-            top: 16,
-            left: 16,
-            child: Opacity(
-              opacity: provider.controlOpacity,
-              child: GestureDetector(
-                onPanStart: (_) => windowManager.startDragging(),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        key: _lockButtonKey,
-                        onTap: () async {
-                          await provider.toggleLocked();
-                        },
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.4),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.2)),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black26, blurRadius: 4)
-                            ],
-                          ),
-                          child: Icon(
-                            provider.locked ? Icons.lock : Icons.lock_open,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 70,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        child: Text(
-                          provider.locked
-                              ? AppStrings.get(context, 'unlockInTray')
-                              : AppStrings.get(context, 'clickToLock'),
-                          key: ValueKey('lock_text_${provider.locked}'),
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.white.withValues(alpha: 0.8),
-                            shadows: [
-                              Shadow(
-                                  color: Colors.black.withValues(alpha: 0.5),
-                                  blurRadius: 2)
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // ===== Top Right Settings Button =====
-          Positioned(
-            top: 16,
-            right: 16,
-            child: Opacity(
-              opacity: provider.controlOpacity,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _showSettings = !_showSettings;
-                      _showEditor = false;
-                    });
-                  },
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.4),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.2)),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black26.withValues(alpha: 0.26), blurRadius: 4)
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 52,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (_) => windowManager.startDragging(),
+              // 顶栏盖在弹层之上：点空白处也应当能关掉设置/编辑弹层
+              onTap: () {
+                if (_showSettings || _showEditor) {
+                  setState(() {
+                    _showSettings = false;
+                    _showEditor = false;
+                  });
+                }
+              },
+              child: Opacity(
+                opacity: provider.controlOpacity,
+                child: DecoratedBox(
+                  // 顶部淡暗压一层：浅色壁纸上文字也看得清
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.28),
+                        Colors.black.withValues(alpha: 0.0),
                       ],
                     ),
-                    child: const Icon(
-                      Icons.settings,
-                      size: 18,
-                      color: Colors.white,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        // 锁按钮
+                        HoverBuilder(
+                          onTap: () => provider.toggleLocked(),
+                          tooltip: AppStrings.get(
+                              context, provider.locked ? 'unlockTip' : 'lockTip'),
+                          builder: (ctx, hovered) => _roundIconButton(
+                            key: _lockButtonKey,
+                            icon: provider.locked
+                                ? Icons.lock
+                                : Icons.lock_open,
+                            size: 16,
+                            hovered: hovered,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 70,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 300),
+                            child: Text(
+                              provider.locked
+                                  ? AppStrings.get(context, 'unlockInTray')
+                                  : AppStrings.get(context, 'clickToLock'),
+                              key: ValueKey('lock_text_${provider.locked}'),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white.withValues(alpha: 0.8),
+                                shadows: [
+                                  Shadow(
+                                      color: Colors.black.withValues(alpha: 0.5),
+                                      blurRadius: 2)
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        // 设置按钮
+                        HoverBuilder(
+                          onTap: () {
+                            setState(() {
+                              _showSettings = !_showSettings;
+                              _showEditor = false;
+                            });
+                          },
+                          tooltip: AppStrings.get(context, 'settings'),
+                          builder: (ctx, hovered) => _roundIconButton(
+                            icon: Icons.settings,
+                            size: 18,
+                            hovered: hovered,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -437,6 +348,157 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _roundIconButton({
+    Key? key,
+    required IconData icon,
+    required double size,
+    required bool hovered,
+  }) {
+    return Container(
+      key: key,
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: hovered ? 0.65 : 0.4),
+        shape: BoxShape.circle,
+        border: Border.all(
+            color: Colors.white.withValues(alpha: hovered ? 0.5 : 0.2)),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+      ),
+      child: Icon(icon, size: size, color: Colors.white),
+    );
+  }
+
+  Widget _buildLogList(BuildContext context, LogProvider provider) {
+    return Scrollbar(
+      controller: _scrollController,
+      interactive: true,
+      thickness: 6,
+      radius: const Radius.circular(3),
+      child: ReorderableListView.builder(
+        scrollController: _scrollController,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        // Disable default handles to control which items are draggable
+        buildDefaultDragHandles: false,
+        onReorder: provider.reorderLogs,
+        itemCount: provider.logs.length + 1, // +1 for Add Button
+        itemBuilder: (context, index) {
+          if (index == provider.logs.length) {
+            // === Footer: Add Button ===
+            // Not wrapped in ReorderableDragStartListener -> Not Draggable
+            return Container(
+              key: const ValueKey('add_button_footer'),
+              margin: const EdgeInsets.only(top: 8, bottom: 20),
+              alignment: Alignment.center,
+              child: _buildAddButton(context, provider),
+            );
+          }
+
+          final log = provider.logs[index];
+          // Wrapped in listener -> Draggable
+          return CustomReorderableDelayedDragStartListener(
+            key: ValueKey(log.id),
+            index: index,
+            child: Builder(
+              builder: (ctx) => LogItemWidget(
+                log: log,
+                noteOpacity: provider.noteBgOpacity,
+                fontSize: provider.fontSize,
+                textOpacity: provider.textOpacity,
+                controlOpacity: provider.controlOpacity,
+                onEdit: (l) {
+                  final box = ctx.findRenderObject() as RenderBox?;
+                  if (box == null || !box.hasSize) {
+                    _openEditor(l);
+                    return;
+                  }
+                  _openEditor(
+                    l,
+                    anchor: box.localToGlobal(Offset.zero) & box.size,
+                  );
+                },
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 「新增日志」按钮（空态与列表尾部共用）
+  Widget _buildAddButton(BuildContext context, LogProvider provider) {
+    return HoverBuilder(
+      onTap: () => _openEditor(null),
+      tooltip:
+          '${AppStrings.get(context, 'hotkeyNewNote')}  ${GlobalHotkeys.newNoteLabel}',
+      builder: (ctx, hovered) => ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: hovered ? 0.18 : 0.10),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                  color: Colors.white.withValues(alpha: hovered ? 0.42 : 0.2)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_circle,
+                    size: 16, color: Colors.white.withValues(alpha: 0.9)),
+                const SizedBox(width: 8),
+                Text(
+                  AppStrings.get(context, 'addLog'),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 空状态：不要只留一个孤零零的按钮挂在顶部
+  Widget _buildEmptyState(BuildContext context, LogProvider provider) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sticky_note_2_outlined,
+                size: 44, color: Colors.white.withValues(alpha: 0.22)),
+            const SizedBox(height: 10),
+            Text(
+              AppStrings.get(context, 'emptyTitle'),
+              style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.78),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              AppStrings.get(context, 'emptySubtitle'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 12,
+                  height: 1.5),
+            ),
+            const SizedBox(height: 18),
+            _buildAddButton(context, provider),
+          ],
+        ),
       ),
     );
   }
