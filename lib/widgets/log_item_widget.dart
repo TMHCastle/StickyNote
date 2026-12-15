@@ -5,6 +5,7 @@ import '../models/category_model.dart';
 import '../models/log_entry.dart';
 import '../providers/log_provider.dart';
 import '../utils/app_strings.dart';
+import '../utils/contrast.dart';
 import 'hover_builder.dart';
 
 class LogItemWidget extends StatelessWidget {
@@ -25,31 +26,6 @@ class LogItemWidget extends StatelessWidget {
     required this.onEdit,
   });
 
-  /// 把半透明便签色叠到面板背景上，得到"真实看到的"底色。
-  /// 文字黑/白必须按这个合成结果的亮度选，否则把 noteOpacity 调低后
-  /// （白底变深灰）文字会黑对黑、看不见。
-  Color _effectiveRowColor(LogProvider provider, Color base) {
-    final layout = provider.layoutBackgroundColorValue;
-    final Color panel;
-    if (provider.useBackgroundImage && provider.hasBackgroundImage) {
-      // 背景图亮度未知，按深色主题近似
-      panel = Color.alphaBlend(
-        layout.withValues(alpha: layout.a * provider.bgOpacity),
-        const Color(0xFF2A2A2A),
-      );
-    } else {
-      final under = layout.computeLuminance() > 0.5 ? Colors.white : Colors.black;
-      panel = Color.alphaBlend(
-        layout.withValues(alpha: layout.a * provider.bgOpacity),
-        under,
-      );
-    }
-    return Color.alphaBlend(
-      base.withValues(alpha: base.a * noteOpacity),
-      panel,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final provider = context.read<LogProvider>();
@@ -66,17 +42,29 @@ class LogItemWidget extends StatelessWidget {
     // Compute text color
     final tagBgColor = Color(categoryModel.colorValue);
     final tagTextColor =
-        tagBgColor.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+        Contrast.on(tagBgColor, whiteMinContrast: 3.0, dark: Colors.black);
 
     final baseColor =
         log.backgroundColor != null ? Color(log.backgroundColor!) : Colors.white;
-    final rowColor = _effectiveRowColor(provider, baseColor);
-    // 0.18 ≈ 黑白文字对比度相等的分界亮度
-    final isLightBg = rowColor.computeLuminance() > 0.18;
+
+    // 便签自身是半透明的（保留毛玻璃质感），但选文字黑/白要看"合成后的真实底色"
+    final panel = Contrast.panelColor(
+      layoutColor: provider.layoutBackgroundColorValue,
+      bgOpacity: provider.bgOpacity,
+      hasImage: provider.useBackgroundImage && provider.hasBackgroundImage,
+    );
+    final rowComposite = Contrast.composite(
+      baseColor.withValues(alpha: baseColor.a * noteOpacity),
+      panel,
+    );
+    final isLightBg = Contrast.ratio(rowComposite, Colors.white) < 3.0;
 
     final textColor = log.color != null
         ? Color(log.color!)
-        : (isLightBg ? Colors.black87 : Colors.white);
+        : Contrast.on(rowComposite, whiteMinContrast: 3.0, dark: Colors.black87);
+    // 行描边/悬停描边跟着行本身的深浅走（浅色便签用白边是看不见的）
+    final rowEdge = Contrast.on(rowComposite,
+        whiteMinContrast: 3.0, dark: Colors.black);
 
     return HoverBuilder(
       cursor: SystemMouseCursors.basic,
@@ -85,7 +73,8 @@ class LogItemWidget extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: rowColor,
+          // 保持半透明（毛玻璃），对比度判断用的是上面合成出来的 rowComposite
+          color: baseColor.withValues(alpha: baseColor.a * noteOpacity),
           borderRadius: BorderRadius.circular(10),
           boxShadow: [
             BoxShadow(
@@ -94,7 +83,7 @@ class LogItemWidget extends StatelessWidget {
                 offset: const Offset(0, 2)),
           ],
           border: Border.all(
-              color: Colors.white.withValues(alpha: hovered ? 0.38 : 0.10),
+              color: rowEdge.withValues(alpha: hovered ? 0.34 : 0.10),
               width: 1),
         ),
         child: Row(

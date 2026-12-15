@@ -10,6 +10,7 @@ import '../providers/log_provider.dart';
 import '../services/global_hotkeys.dart';
 import '../services/mouse_polling_service.dart';
 import '../utils/app_strings.dart';
+import '../utils/contrast.dart';
 import '../widgets/custom_reorderable_listener.dart';
 import '../widgets/hover_builder.dart';
 import '../widgets/log_editor_popup.dart';
@@ -152,10 +153,25 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
     });
   }
 
+  /// 面板上应该用白字还是深色字（跟着用户设置的背景色/透明度走）
+  Color _panelForeground(LogProvider p) => Contrast.on(
+        Contrast.panelColor(
+          layoutColor: p.layoutBackgroundColorValue,
+          bgOpacity: p.bgOpacity,
+          hasImage: p.useBackgroundImage && p.hasBackgroundImage,
+        ),
+        whiteMinContrast: 3.0,
+        dark: Colors.black87,
+      );
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<LogProvider>();
     final hasImage = provider.useBackgroundImage && provider.hasBackgroundImage;
+    final onPanel = _panelForeground(provider);
+    // 浅色背景（用户把背景色调白 / 高不透明度）时，文字与顶部遮罩都要反过来
+    final isLightPanel = Contrast.ratio(onPanel, Colors.white) < 3.0;
+    final scrim = isLightPanel ? Colors.white : Colors.black;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -201,8 +217,8 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
             child: IgnorePointer(
               ignoring: provider.locked,
               child: provider.logs.isEmpty
-                  ? _buildEmptyState(context, provider)
-                  : _buildLogList(context, provider),
+                  ? _buildEmptyState(context, provider, onPanel)
+                  : _buildLogList(context, provider, onPanel),
             ),
           ),
 
@@ -272,14 +288,14 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               child: Opacity(
                 opacity: provider.controlOpacity,
                 child: DecoratedBox(
-                  // 顶部淡暗压一层：浅色壁纸上文字也看得清
+                  // 顶部淡压一层：浅色壁纸上白字也看得清；浅色面板时反过来用白罩
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Colors.black.withValues(alpha: 0.28),
-                        Colors.black.withValues(alpha: 0.0),
+                        scrim.withValues(alpha: 0.28),
+                        scrim.withValues(alpha: 0.0),
                       ],
                     ),
                   ),
@@ -314,12 +330,15 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w500,
-                                color: Colors.white.withValues(alpha: 0.8),
-                                shadows: [
-                                  Shadow(
-                                      color: Colors.black.withValues(alpha: 0.5),
-                                      blurRadius: 2)
-                                ],
+                                color: onPanel.withValues(alpha: 0.85),
+                                shadows: isLightPanel
+                                    ? null
+                                    : [
+                                        Shadow(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.5),
+                                            blurRadius: 2)
+                                      ],
                               ),
                             ),
                           ),
@@ -373,7 +392,8 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
     );
   }
 
-  Widget _buildLogList(BuildContext context, LogProvider provider) {
+  Widget _buildLogList(
+      BuildContext context, LogProvider provider, Color onPanel) {
     return Scrollbar(
       controller: _scrollController,
       interactive: true,
@@ -394,7 +414,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               key: const ValueKey('add_button_footer'),
               margin: const EdgeInsets.only(top: 8, bottom: 20),
               alignment: Alignment.center,
-              child: _buildAddButton(context, provider),
+              child: _buildAddButton(context, provider, onPanel),
             );
           }
 
@@ -430,37 +450,43 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   }
 
   /// 「新增日志」按钮（空态与列表尾部共用）
-  Widget _buildAddButton(BuildContext context, LogProvider provider) {
-    return HoverBuilder(
-      onTap: () => _openEditor(null),
-      tooltip:
-          '${AppStrings.get(context, 'hotkeyNewNote')}  ${GlobalHotkeys.newNoteLabel}',
-      builder: (ctx, hovered) => ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: hovered ? 0.18 : 0.10),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                  color: Colors.white.withValues(alpha: hovered ? 0.42 : 0.2)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.add_circle,
-                    size: 16, color: Colors.white.withValues(alpha: 0.9)),
-                const SizedBox(width: 8),
-                Text(
-                  AppStrings.get(context, 'addLog'),
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13),
-                ),
-              ],
+  /// 颜色跟随面板前景色（浅色主题时自动换成深色字），并受"控件不透明度"控制。
+  Widget _buildAddButton(
+      BuildContext context, LogProvider provider, Color onPanel) {
+    return Opacity(
+      opacity: provider.controlOpacity,
+      child: HoverBuilder(
+        onTap: () => _openEditor(null),
+        tooltip:
+            '${AppStrings.get(context, 'hotkeyNewNote')}  ${GlobalHotkeys.newNoteLabel}',
+        builder: (ctx, hovered) => ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              decoration: BoxDecoration(
+                color: onPanel.withValues(alpha: hovered ? 0.16 : 0.08),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                    color:
+                        onPanel.withValues(alpha: hovered ? 0.42 : 0.2)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add_circle,
+                      size: 16, color: onPanel.withValues(alpha: 0.9)),
+                  const SizedBox(width: 8),
+                  Text(
+                    AppStrings.get(context, 'addLog'),
+                    style: TextStyle(
+                        color: onPanel,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -469,7 +495,8 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   }
 
   /// 空状态：不要只留一个孤零零的按钮挂在顶部
-  Widget _buildEmptyState(BuildContext context, LogProvider provider) {
+  Widget _buildEmptyState(
+      BuildContext context, LogProvider provider, Color onPanel) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -477,12 +504,12 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.sticky_note_2_outlined,
-                size: 44, color: Colors.white.withValues(alpha: 0.22)),
+                size: 44, color: onPanel.withValues(alpha: 0.22)),
             const SizedBox(height: 10),
             Text(
               AppStrings.get(context, 'emptyTitle'),
               style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
+                  color: onPanel.withValues(alpha: 0.82),
                   fontSize: 14,
                   fontWeight: FontWeight.w500),
             ),
@@ -491,12 +518,12 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               AppStrings.get(context, 'emptySubtitle'),
               textAlign: TextAlign.center,
               style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.45),
+                  color: onPanel.withValues(alpha: 0.5),
                   fontSize: 12,
                   height: 1.5),
             ),
             const SizedBox(height: 18),
-            _buildAddButton(context, provider),
+            _buildAddButton(context, provider, onPanel),
           ],
         ),
       ),

@@ -126,8 +126,9 @@ class _ThreeBarColorPickerState extends State<ThreeBarColorPicker> {
                   _updateColor();
                 },
                 colors: [
-                  Colors
-                      .transparent, // Displays as transparent on top of checkerboard
+                  // 用"同色的全透明"而不是 Colors.transparent（后者是透明黑），
+                  // 否则渐变中段会掺进一层发灰发暗的杂色
+                  baseColor.withValues(alpha: 0),
                   baseColor,
                 ],
               ),

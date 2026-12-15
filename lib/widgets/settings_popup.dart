@@ -51,19 +51,16 @@ class _SettingsPopupState extends State<SettingsPopup> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<LogProvider>();
-    final backgroundColor = provider.layoutBackgroundColorValue;
-    final textColor = _adaptiveTextColor(backgroundColor);
 
-    final popupBgColor =
-        Color.lerp(const Color(0xFF16181C), const Color(0xFF1F2226),
-            provider.bgOpacity.clamp(0.0, 1.0))!
-            .withValues(alpha: 0.97);
+    // 设置面板的底色是固定的深色，文字必须也是亮色 ——
+    // 以前跟着"窗口背景色"走，用户把背景改成浅色时面板上就变成黑字配深底，看不清。
+    const textColor = Colors.white;
+    const popupBgColor = Color(0xFF1B1D21); // 完全不透明，避免底下的便签文字透上来
 
     return Container(
       // 宽度跟随窗口（外层 Positioned 左右各留 16），窗口拖窄也不会被裁
       constraints: const BoxConstraints(maxWidth: 340, maxHeight: 600),
       decoration: BoxDecoration(
-        // 面板必须近乎不透明：否则底下的便签文字会透上来，看着像糊成一团
         color: popupBgColor,
         border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1),
         borderRadius: BorderRadius.circular(12),
@@ -603,10 +600,6 @@ class _SettingsPopupState extends State<SettingsPopup> {
         )
       ],
     );
-  }
-
-  Color _adaptiveTextColor(Color bg) {
-    return bg.computeLuminance() > 0.5 ? Colors.black : Colors.white;
   }
 
   void _toast(BuildContext context, String message) {
