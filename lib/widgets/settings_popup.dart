@@ -26,12 +26,20 @@ class _SettingsPopupState extends State<SettingsPopup> {
   bool? _autoStart;
   bool _autoStartBusy = false;
 
+  final ScrollController _scrollController = ScrollController();
+
   @override
   void initState() {
     super.initState();
     AutoStart.isEnabled().then((v) {
       if (mounted) setState(() => _autoStart = v);
     });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _toggleAutoStart(bool value) async {
@@ -71,8 +79,12 @@ class _SettingsPopupState extends State<SettingsPopup> {
               offset: const Offset(0, 6)),
         ],
       ),
-      child: SingleChildScrollView(
-        child: Column(
+      child: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: false,
+        child: SingleChildScrollView(
+          controller: _scrollController,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -154,6 +166,7 @@ class _SettingsPopupState extends State<SettingsPopup> {
             if (_isAdvancedExpanded)
               _buildControlSettings(context, provider, textColor),
           ],
+        ),
         ),
       ),
     );

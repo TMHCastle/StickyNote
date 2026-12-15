@@ -52,6 +52,10 @@ Future<void> main() async {
     //    设置 STICKYNOTE_DATA_DIR 可指向自定义目录（便携版 / 测试沙盒用）
     final dataDir = Platform.environment['STICKYNOTE_DATA_DIR']?.trim();
     if (dataDir != null && dataDir.isNotEmpty) {
+      final dir = Directory(dataDir);
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
       Hive.init(dataDir);
     } else {
       await Hive.initFlutter();
@@ -125,6 +129,24 @@ Future<void> main() async {
   } catch (e, stack) {
     // 错误处理
     debugLog('初始化失败: $e\n$stack');
+    // 走到这里时窗口可能还没显示出来 —— 先把提示窗弹出来，别让用户以为"双击没反应"
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.waitUntilReadyToShow(
+        const WindowOptions(
+          size: Size(480, 260),
+          center: true,
+          title: AppInfo.appName,
+          backgroundColor: Color(0xFF121417),
+        ),
+        () async {
+          await windowManager.setTitle(AppInfo.appName);
+          await windowManager.show();
+        },
+      );
+    } catch (e2) {
+      debugLog('显示错误提示窗口失败: $e2');
+    }
     runApp(InitFailureApp(error: '$e'));
   }
 }

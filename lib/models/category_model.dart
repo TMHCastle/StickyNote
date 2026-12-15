@@ -17,7 +17,9 @@ class CategoryModel {
       };
 
   factory CategoryModel.fromJson(Map<String, dynamic> json) => CategoryModel(
-        name: json['name'],
-        colorValue: json['colorValue'],
+        name: (json['name'] ?? '').toString(),
+        colorValue: json['colorValue'] is num
+            ? (json['colorValue'] as num).toInt()
+            : 0xFF9E9E9E,
       );
 }

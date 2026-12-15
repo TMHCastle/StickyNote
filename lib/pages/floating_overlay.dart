@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -28,6 +29,9 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   final GlobalKey _lockButtonKey = GlobalKey();
   final ScrollController _scrollController = ScrollController();
   MousePollingService? _pollingService;
+
+  /// 保存 provider 引用：dispose() 里不能再 context.read（此时 element 已失活）
+  LogProvider? _provider;
 
   bool _showSettings = false;
   LogEntry? _editingLog;
@@ -56,6 +60,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   void _initService() {
     if (!mounted) return;
     final provider = context.read<LogProvider>();
+    _provider = provider;
     _pollingService = MousePollingService(
       onHoverChanged: (isHovering) {
         provider.setTempUnlock(isHovering);
@@ -113,7 +118,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
 
   @override
   void dispose() {
-    context.read<LogProvider>().removeListener(_onProviderChanged);
+    _provider?.removeListener(_onProviderChanged);
     _pollingService?.stop();
     _scrollController.dispose();
     super.dispose();
@@ -153,6 +158,16 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
     });
   }
 
+  /// 关闭设置/编辑弹层（点空白、点顶栏、按 Esc 都走这里）
+  void _closePopups() {
+    if (_showSettings || _showEditor) {
+      setState(() {
+        _showSettings = false;
+        _showEditor = false;
+      });
+    }
+  }
+
   /// 面板上应该用白字还是深色字（跟着用户设置的背景色/透明度走）
   Color _panelForeground(LogProvider p) => Contrast.on(
         Contrast.panelColor(
@@ -175,8 +190,13 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
+      body: CallbackShortcuts(
+        // Esc 关闭设置/编辑弹层（焦点在输入框里时也能冒泡到这里）
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): _closePopups,
+        },
+        child: Stack(
+          children: [
           // ===== Background with Blur =====
           Positioned.fill(
             child: Listener(
@@ -277,14 +297,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
               behavior: HitTestBehavior.translucent,
               onPanStart: (_) => windowManager.startDragging(),
               // 顶栏盖在弹层之上：点空白处也应当能关掉设置/编辑弹层
-              onTap: () {
-                if (_showSettings || _showEditor) {
-                  setState(() {
-                    _showSettings = false;
-                    _showEditor = false;
-                  });
-                }
-              },
+              onTap: _closePopups,
               child: Opacity(
                 opacity: provider.controlOpacity,
                 child: DecoratedBox(
@@ -347,6 +360,9 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                         // 设置按钮
                         HoverBuilder(
                           onTap: () {
+                            // 锁定时整个窗口应该穿透：悬停解锁热区只是为了方便点锁按钮，
+                            // 不应该顺手把设置面板打开（移开鼠标后又点不到，会很怪）
+                            if (provider.locked) return;
                             setState(() {
                               _showSettings = !_showSettings;
                               _showEditor = false;
@@ -367,6 +383,7 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

@@ -57,6 +57,12 @@ class AutoStart {
           _valueName,
           '/f',
         ]);
+        if (r.exitCode != 0) {
+          // 删除失败可能只是"值本来就不存在"（例如被手动清掉了）——
+          // 查一下确认，确实没有就算关闭成功，别误报失败。
+          final q = await Process.run('reg', ['query', _runKey, '/v', _valueName]);
+          return q.exitCode != 0;
+        }
       }
       return r.exitCode == 0;
     } catch (e) {

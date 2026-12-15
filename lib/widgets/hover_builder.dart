@@ -28,10 +28,10 @@ class _HoverBuilderState extends State<HoverBuilder> {
     Widget child = MouseRegion(
       cursor: widget.cursor,
       onEnter: (_) {
-        if (!_hovered) setState(() => _hovered = true);
+        if (mounted && !_hovered) setState(() => _hovered = true);
       },
       onExit: (_) {
-        if (_hovered) setState(() => _hovered = false);
+        if (mounted && _hovered) setState(() => _hovered = false);
       },
       child: widget.builder(context, _hovered),
     );
