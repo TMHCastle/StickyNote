@@ -4,31 +4,61 @@ import '../services/research_board.dart';
 import '../utils/app_strings.dart';
 import 'hover_builder.dart';
 
-/// 悬浮窗顶部的「📡 研投看板」：只读展示 观察任务 + 定时提醒。
+/// 从看板拖到便签区的载荷（观察任务 / 定时提醒 → 复制为便签）。
+class BoardDragPayload {
+  const BoardDragPayload({
+    required this.kind,
+    required this.title,
+    required this.note,
+  });
+
+  final String kind; // task | reminder
+  final String title;
+  final String note;
+}
+
+/// 悬浮窗顶部的「📡 研投看板」：观察任务 + 定时提醒，双向可编辑。
 ///
-/// 数据来自 [ResearchBoardLoader]（读 研投工作台 _userdata 下的文件），
-/// 不写任何东西回工作台。
+/// - 点行：编辑（任务/手动提醒）；自动提醒只读
+/// - 节标题「＋」：新建任务 / 新建提醒
+/// - 行可拖到便签区 → 复制为个人便签
+/// - 便签把手可拖到「观察任务 / 定时提醒」节 → 复制为任务 / 提醒
 class ResearchBoardPanel extends StatelessWidget {
   const ResearchBoardPanel({
     super.key,
     required this.data,
     required this.loading,
+    required this.saving,
     required this.collapsed,
     required this.onToggleCollapsed,
     required this.onRefresh,
+    required this.onAddTask,
+    required this.onAddReminder,
+    required this.onEditTask,
+    required this.onEditReminder,
+    required this.onNoteDroppedOnTasks,
+    required this.onNoteDroppedOnReminders,
     this.maxBodyHeight = 220,
   });
 
   final BoardData? data;
   final bool loading;
+  final bool saving;
   final bool collapsed;
   final VoidCallback onToggleCollapsed;
   final VoidCallback onRefresh;
+  final VoidCallback onAddTask;
+  final VoidCallback onAddReminder;
+  final void Function(BoardTask task) onEditTask;
+  final void Function(BoardReminder reminder) onEditReminder;
+  final void Function(String noteTitle) onNoteDroppedOnTasks;
+  final void Function(String noteTitle) onNoteDroppedOnReminders;
   final double maxBodyHeight;
 
   static const Color _card = Color(0xE615171B);
   static const Color _amber = Color(0xFFFBBF24);
   static const Color _red = Color(0xFFF87171);
+  static const Color _dropGreen = Color(0xFF4ADE80);
 
   @override
   Widget build(BuildContext context) {
@@ -102,6 +132,7 @@ class ResearchBoardPanel extends StatelessWidget {
                       if (d.remindersUpdatedAt.isNotEmpty)
                         '提醒更新 ${d.remindersUpdatedAt}',
                       if (d.autoAt.isNotEmpty) '自动提醒 ${d.autoAt}',
+                      '点击行可编辑 · 拖到便签区可复制为便签',
                     ].join('\n'),
               waitDuration: const Duration(milliseconds: 600),
               child: Text(
@@ -109,16 +140,14 @@ class ResearchBoardPanel extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: alert
-                      ? _amber
-                      : Colors.white.withValues(alpha: 0.42),
+                  color: alert ? _amber : Colors.white.withValues(alpha: 0.42),
                   fontSize: 11,
                   fontWeight: alert ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
             ),
           ),
-          if (loading)
+          if (loading || saving)
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 4),
               child: SizedBox(
@@ -223,35 +252,49 @@ class ResearchBoardPanel extends StatelessWidget {
       ));
     }
 
-    if (d.tasks.isNotEmpty) {
-      rows.add(_sectionLabel(
-          context, AppStrings.get(context, 'boardWatch'), d.tasks.length));
-      for (final t in d.tasks) {
-        rows.add(_TaskRow(task: t));
-      }
-    }
-    if (d.reminders.isNotEmpty) {
-      rows.add(_sectionLabel(context, AppStrings.get(context, 'boardReminders'),
-          d.reminders.length));
-      for (final r in d.reminders) {
-        rows.add(_ReminderRow(reminder: r));
-      }
-    }
-    if (d.tasks.isEmpty && d.reminders.isEmpty && d.errors.isEmpty) {
-      rows.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(
-          AppStrings.get(context, 'boardEmpty'),
-          style:
-              TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 11),
-        ),
-      ));
+    // ── 观察任务（可编辑 + 可接收便签拖入）──
+    rows.add(_dropZone(
+      context,
+      hint: AppStrings.get(context, 'dropToTask'),
+      onAccept: onNoteDroppedOnTasks,
+      children: [
+        _sectionLabel(context, AppStrings.get(context, 'boardWatch'),
+            d.tasks.length,
+            onAdd: onAddTask),
+        if (d.tasks.isEmpty)
+          _emptyRow(context)
+        else
+          ...d.tasks.map((t) => _TaskRow(task: t, onTap: onEditTask)),
+      ],
+    ));
+
+    // ── 定时提醒（手动可编辑；自动只读；可接收便签拖入）──
+    rows.add(_dropZone(
+      context,
+      hint: AppStrings.get(context, 'dropToReminder'),
+      onAccept: onNoteDroppedOnReminders,
+      children: [
+        _sectionLabel(context, AppStrings.get(context, 'boardReminders'),
+            d.reminders.length,
+            onAdd: onAddReminder),
+        if (d.reminders.isEmpty)
+          _emptyRow(context)
+        else
+          ...d.reminders.map((r) => _ReminderRow(
+              reminder: r, onTap: r.isAuto ? null : onEditReminder)),
+      ],
+    ));
+
+    if (d.tasks.isEmpty &&
+        d.reminders.isEmpty &&
+        d.errors.isEmpty) {
+      // 两个节都空时 _emptyRow 已经提示，这里不再重复
     }
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxBodyHeight),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: rows,
@@ -260,28 +303,148 @@ class ResearchBoardPanel extends StatelessWidget {
     );
   }
 
-  Widget _sectionLabel(BuildContext context, String text, int count) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 5),
-      child: Text(
-        '$text($count)',
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.42),
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.3,
+  Widget _emptyRow(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 4, left: 2),
+        child: Text(
+          AppStrings.get(context, 'boardEmpty'),
+          style:
+              TextStyle(color: Colors.white.withValues(alpha: 0.32), fontSize: 10.5),
         ),
+      );
+
+  /// 接受"便签标题"拖入的落点（整节高亮 + 顶部提示）
+  Widget _dropZone(
+    BuildContext context, {
+    required String hint,
+    required void Function(String noteTitle) onAccept,
+    required List<Widget> children,
+  }) {
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) => details.data.trim().isNotEmpty,
+      onAcceptWithDetails: (details) => onAccept(details.data),
+      builder: (context, candidate, rejected) {
+        final hovering = candidate.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          margin: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: hovering
+                ? _dropGreen.withValues(alpha: 0.10)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: hovering
+                  ? _dropGreen.withValues(alpha: 0.75)
+                  : Colors.transparent,
+              width: 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hovering)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, left: 2),
+                  child: Text(
+                    hint,
+                    style: const TextStyle(
+                        color: _dropGreen,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ...children,
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sectionLabel(BuildContext context, String text, int count,
+      {VoidCallback? onAdd}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 4),
+      child: Row(
+        children: [
+          Text(
+            '$text($count)',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.42),
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
+          ),
+          const Spacer(),
+          if (onAdd != null)
+            HoverBuilder(
+              onTap: onAdd,
+              tooltip: AppStrings.get(context, 'add'),
+              builder: (ctx, hovered) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Icon(Icons.add,
+                    size: 15,
+                    color: Colors.white
+                        .withValues(alpha: hovered ? 0.9 : 0.45)),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
+// 拖拽反馈小卡片（拖出时跟着鼠标）
+// ---------------------------------------------------------------------------
+
+Widget _dragFeedback(BuildContext context, String title, Color color) {
+  return Material(
+    color: Colors.transparent,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 220),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xF215171B),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+        boxShadow: const [
+          BoxShadow(color: Colors.black45, blurRadius: 8, offset: Offset(0, 3))
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.drag_indicator, size: 13, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 观察任务行
+// ---------------------------------------------------------------------------
 
 class _TaskRow extends StatelessWidget {
-  const _TaskRow({required this.task});
+  const _TaskRow({required this.task, required this.onTap});
 
   final BoardTask task;
+  final void Function(BoardTask) onTap;
 
   static const Color _amber = Color(0xFFFBBF24);
   static const Color _amberBg = Color(0xFFF59E0B);
@@ -398,9 +561,8 @@ class _TaskRow extends StatelessWidget {
       ),
     );
 
-    final withFlow = hit
-        ? _FlowingHighlight(color: _amber, child: row)
-        : row;
+    Widget buildDecorated() =>
+        hit ? _FlowingHighlight(color: _amber, child: row) : row;
 
     return Tooltip(
       message: [
@@ -409,17 +571,37 @@ class _TaskRow extends StatelessWidget {
           '条件 ${t.condText}',
         if (t.note.isNotEmpty) t.note,
         if (t.hitAt.isNotEmpty && hit) '触发于 ${t.hitAt}',
+        '点击编辑 · 拖到便签区可复制为便签',
       ].join('\n'),
       waitDuration: const Duration(milliseconds: 500),
-      child: withFlow,
+      child: Draggable<BoardDragPayload>(
+        data: BoardDragPayload(kind: 'task', title: t.title, note: t.note),
+        feedback: _dragFeedback(context, t.title, t.kindColor),
+        childWhenDragging: Opacity(opacity: 0.3, child: buildDecorated()),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onTap(t),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: buildDecorated(),
+          ),
+        ),
+      ),
     );
   }
 }
 
+// ---------------------------------------------------------------------------
+// 定时提醒行
+// ---------------------------------------------------------------------------
+
 class _ReminderRow extends StatelessWidget {
-  const _ReminderRow({required this.reminder});
+  const _ReminderRow({required this.reminder, required this.onTap});
 
   final BoardReminder reminder;
+
+  /// 手动提醒=编辑；自动提醒=null（只读）
+  final void Function(BoardReminder)? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -433,8 +615,9 @@ class _ReminderRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: r.marked ? null : Colors.white.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(8),
-        border:
-            r.marked ? Border.all(color: r.color.withValues(alpha: 0.55)) : null,
+        border: r.marked
+            ? Border.all(color: r.color.withValues(alpha: 0.55))
+            : null,
       ),
       child: Row(
         children: [
@@ -487,23 +670,44 @@ class _ReminderRow extends StatelessWidget {
       ),
     );
 
-    Widget child = row;
-    if (r.marked) {
-      child = _FlowingHighlight(color: r.color, child: row);
-    }
-    if (expired) {
-      child = Opacity(opacity: 0.75, child: child);
+    Widget buildDecorated() {
+      Widget child = row;
+      if (r.marked) {
+        child = _FlowingHighlight(color: r.color, child: row);
+      }
+      if (expired) {
+        child = Opacity(opacity: 0.75, child: child);
+      }
+      return child;
     }
 
+    final tap = onTap;
+    final tooltipLines = [
+      r.title,
+      if (r.note.isNotEmpty) r.note,
+      if (r.dt != null) '时间 ${r.dateLabel}',
+      if (r.isAuto) AppStrings.get(context, 'autoReadonly'),
+      '点击${r.isAuto ? '查看' : '编辑'} · 拖到便签区可复制为便签',
+    ];
+
     return Tooltip(
-      message: [
-        r.title,
-        if (r.note.isNotEmpty) r.note,
-        if (r.dt != null) '时间 ${r.dateLabel}',
-        if (r.isAuto) '自动提醒',
-      ].join('\n'),
+      message: tooltipLines.join('\n'),
       waitDuration: const Duration(milliseconds: 500),
-      child: child,
+      child: Draggable<BoardDragPayload>(
+        data: BoardDragPayload(kind: 'reminder', title: r.title, note: r.note),
+        feedback: _dragFeedback(context, r.title, r.color),
+        childWhenDragging: Opacity(opacity: 0.3, child: buildDecorated()),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: tap == null ? null : () => tap(r),
+          child: MouseRegion(
+            cursor: tap == null
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click,
+            child: buildDecorated(),
+          ),
+        ),
+      ),
     );
   }
 }

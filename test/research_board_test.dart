@@ -215,4 +215,169 @@ void main() {
       expect(data.summary, contains('命中'));
     });
   });
+
+  group('写入（文件回落，不打真实 8765）', () {
+    // 硬编码一个不可达端口：_postJson 连接被拒 → 直接走文件回落逻辑
+    const dead = 'http://127.0.0.1:1';
+
+    test('新建手动任务（带到期日）→ 落盘 waiting，可被 loader 读回', () async {
+      await writeJson('watch_tasks.json', {'tasks': [], 'updated_at': ''});
+      final res = await ResearchBoardWriter.putTask({
+        'id': 't-test-1',
+        'title': '新任务A',
+        'kind': 'manual',
+        'note': '备注',
+        'due': '2027-01-06',
+        'owner': 'manual',
+        'source': '',
+        'created_at': '2026-12-16 12:00:00',
+      }, dir: dir.path, baseUrl: dead);
+      expect(res.ok, isTrue, reason: res.error);
+
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      expect(data.tasks.length, 1);
+      final t = data.tasks.single;
+      expect(t.title, '新任务A');
+      expect(t.kind, 'manual');
+      expect(t.status, 'waiting');
+      expect(t.valueText, '还剩 21 天');
+      expect(t.condText, ' · 到期 2027-01-06');
+    });
+
+    test('编辑已有任务：改标题/备注，保留 created_at / hit_at / hits / 命中态 / value', () async {
+      await writeJson('watch_tasks.json', {
+        'tasks': [
+          {
+            'id': 'li-cycle-entry', 'title': '锂周期建仓分', 'kind': 'value',
+            'op': 'ge', 'target': 70, 'unit': '分', 'value': 71.9,
+            'status': 'hit', 'agent_status': 'running', 'hits': 1,
+            'hit_at': '2026-12-03 22:13:20', 'created_at': '2026-11-27 14:03:07',
+            'note': '旧备注', 'owner': 'agent', 'source': 'cycle_score.lithium',
+            'due': '', 'acked': false, 'interval': 3600, 'code': '', 'field': 'price',
+          },
+          {'id': 'other', 'title': '别的任务', 'kind': 'manual', 'status': 'running'},
+        ],
+        'updated_at': '',
+      });
+      final before = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      final target = before.tasks.firstWhere((t) => t.id == 'li-cycle-entry');
+      final payload = target.editPayload(title: '锂周期建仓分（改）', note: '新备注');
+      final res = await ResearchBoardWriter.putTask(payload,
+          dir: dir.path, baseUrl: dead);
+      expect(res.ok, isTrue, reason: res.error);
+
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      expect(data.tasks.length, 2); // 另一个任务保留
+      final t = data.tasks.firstWhere((x) => x.id == 'li-cycle-entry');
+      expect(t.title, '锂周期建仓分（改）');
+      expect(t.note, '新备注');
+      expect(t.raw['created_at'], '2026-11-27 14:03:07');
+      expect(t.raw['hit_at'], '2026-12-03 22:13:20');
+      expect(t.raw['hits'], 1);
+      expect(t.status, 'hit');
+      expect(t.raw['value'], 71.9);
+      expect(t.raw['source'], 'cycle_score.lithium');
+    });
+
+    test('重置命中：清除 hit_at/hits，到期任务 acked=true，不再高亮', () async {
+      await writeJson('watch_tasks.json', {
+        'tasks': [
+          {
+            'id': 'due-1', 'title': '到期任务', 'kind': 'manual',
+            'due': '2026-12-16', 'status': 'hit', 'agent_status': 'running',
+            'hits': 1, 'hit_at': '2026-12-16 00:25:10', 'acked': false,
+            'created_at': '2026-12-12 00:46:07', 'op': 'le', 'target': null,
+          },
+        ],
+      });
+      final res = await ResearchBoardWriter.resetTask('due-1',
+          dir: dir.path, baseUrl: dead);
+      expect(res.ok, isTrue, reason: res.error);
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      final t = data.tasks.single;
+      expect(t.status, 'running');
+      expect(t.marked, isFalse);
+      expect(t.raw['acked'], isTrue);
+      expect(t.raw['hit_at'], isNull);
+    });
+
+    test('删除任务：不存在时返回失败而不是静默成功', () async {
+      await writeJson('watch_tasks.json', {
+        'tasks': [
+          {'id': 'a', 'title': 'A', 'kind': 'manual', 'status': 'running'},
+          {'id': 'b', 'title': 'B', 'kind': 'manual', 'status': 'running'},
+        ],
+      });
+      final ok = await ResearchBoardWriter.removeTask('a',
+          dir: dir.path, baseUrl: dead);
+      expect(ok.ok, isTrue, reason: ok.error);
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      expect(data.tasks.map((t) => t.id).toList(), ['b']);
+
+      final miss = await ResearchBoardWriter.removeTask('nope',
+          dir: dir.path, baseUrl: dead);
+      expect(miss.ok, isFalse);
+      expect(miss.error, isNotNull);
+    });
+
+    test('保存提醒原文：CRLF 归一化、updated_at 写入、可读回', () async {
+      final text = '2026-12-18 | 新提醒 | 备注\r\n2026-12-19 | 第二条 |';
+      final res = await ResearchBoardWriter.saveRemindersText(text,
+          dir: dir.path, baseUrl: dead);
+      expect(res.ok, isTrue, reason: res.error);
+      final raw = await File('${dir.path}${Platform.pathSeparator}reminders.json')
+          .readAsString();
+      final doc = jsonDecode(raw) as Map<String, dynamic>;
+      expect(doc['text'], '2026-12-18 | 新提醒 | 备注\n2026-12-19 | 第二条 |');
+      expect((doc['updated_at'] ?? '').toString(), isNotEmpty);
+
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      expect(data.reminders.map((r) => r.title).toList(), ['新提醒', '第二条']);
+    });
+
+    test('formatReminderLine：空备注/第 4 段粒度', () {
+      expect(
+          ResearchBoardWriter.formatReminderLine(
+              when: '2026-12-18', title: '标题'),
+          '2026-12-18 | 标题');
+      expect(
+          ResearchBoardWriter.formatReminderLine(
+              when: '2026-12-18', title: '标题', note: '备注'),
+          '2026-12-18 | 标题 | 备注');
+      expect(
+          ResearchBoardWriter.formatReminderLine(
+              when: '2026-12-18 10:00', title: '标题', note: '', granOverride: 'day'),
+          '2026-12-18 10:00 | 标题 |  | day');
+    });
+
+    test('手动提醒的行号/原文行可用于精确改写（保留注释行）', () async {
+      await writeJson('reminders.json', {
+        'text': '# 注释行\n2026-12-18 | 要改的提醒 | 旧备注\n\n2026-12-20 | 别动 |',
+      });
+      final data = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      final r = data.reminders.firstWhere((x) => x.title == '要改的提醒');
+      expect(r.lineIndex, 1);
+      expect(r.rawLine, '2026-12-18 | 要改的提醒 | 旧备注');
+      final lines = data.remindersText.split('\n');
+      lines[r.lineIndex] = ResearchBoardWriter.formatReminderLine(
+          when: '2026-12-19', title: '改好了', note: '新备注');
+      final res = await ResearchBoardWriter.saveRemindersText(lines.join('\n'),
+          dir: dir.path, baseUrl: dead);
+      expect(res.ok, isTrue, reason: res.error);
+      final after = await ResearchBoardLoader.load(
+          now: DateTime(2026, 12, 16, 12, 0), dir: dir.path);
+      expect(after.remindersText.split('\n')[0], '# 注释行'); // 注释保留
+      expect(after.reminders.any((x) => x.title == '改好了'), isTrue);
+      expect(after.reminders.any((x) => x.title == '别动'), isTrue);
+      expect(after.reminders.any((x) => x.title == '要改的提醒'), isFalse);
+    });
+  });
 }
+

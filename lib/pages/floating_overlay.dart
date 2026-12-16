@@ -14,6 +14,7 @@ import '../services/mouse_polling_service.dart';
 import '../services/research_board.dart';
 import '../utils/app_strings.dart';
 import '../utils/contrast.dart';
+import '../widgets/board_dialogs.dart';
 import '../widgets/custom_reorderable_listener.dart';
 import '../widgets/hover_builder.dart';
 import '../widgets/log_editor_popup.dart';
@@ -52,12 +53,14 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   /// 全局快捷键「新建便签」的请求计数
   int _wasNewNoteSignal = 0;
 
-  /// 研投看板（观察任务 + 定时提醒）数据，每 60s 刷新一次
+  /// 研投看板（观察任务 + 定时提醒）数据，双向：外部改动 15s 内刷进来，本地编辑立刻写回
   BoardData? _board;
   bool _boardLoading = false;
+  bool _boardSaving = false;
+  int _boardLoadSeq = 0;
   Timer? _boardTimer;
 
-  static const Duration _boardInterval = Duration(seconds: 60);
+  static const Duration _boardInterval = Duration(seconds: 15);
 
   /// 弹出编辑框的估算高度（用于判断放下方还是上方）
   static const double _editorEstimateHeight = 320;
@@ -106,9 +109,8 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
   }
 
   Future<void> _loadBoard() async {
-    if (_boardLoading) return;
-    _boardLoading = true;
-    if (mounted) setState(() {});
+    final seq = ++_boardLoadSeq;
+    if (!_boardLoading && mounted) setState(() => _boardLoading = true);
     BoardData data;
     try {
       data = await ResearchBoardLoader.load();
@@ -124,11 +126,180 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
         errors: ['看板读取失败：$e'],
       );
     }
-    if (!mounted) return;
+    if (!mounted || seq != _boardLoadSeq) return; // 有更新的一次加载，丢弃旧结果
     setState(() {
       _board = data;
       _boardLoading = false;
     });
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  /// 统一执行一次看板写操作：成功后立刻重载；失败弹提示（不静默）。
+  Future<void> _runBoardWrite(
+    Future<BoardWriteResult> Function() op, {
+    String? okMessage,
+  }) async {
+    if (_boardSaving) return;
+    setState(() => _boardSaving = true);
+    BoardWriteResult res;
+    try {
+      res = await op();
+    } catch (e) {
+      res = BoardWriteResult(ok: false, error: '$e');
+    }
+    await _loadBoard();
+    if (!mounted) return;
+    setState(() => _boardSaving = false);
+    if (!res.ok) {
+      _toast('${AppStrings.get(context, 'boardSaveFailed')}：${res.error ?? ''}');
+    } else if (okMessage != null && okMessage.isNotEmpty) {
+      _toast(okMessage);
+    }
+  }
+
+  // ── 看板编辑：观察任务 ──
+  Future<void> _openTaskEditor({BoardTask? task, String? prefillTitle}) async {
+    if (_boardSaving) return;
+    final result =
+        await showTaskEditDialog(context, task: task, prefillTitle: prefillTitle);
+    if (result == null || !mounted) return;
+    if (result.action == 'delete') {
+      if (task == null) return;
+      await _runBoardWrite(
+        () => ResearchBoardWriter.removeTask(task.id),
+        okMessage: AppStrings.get(context, 'deleted'),
+      );
+    } else if (result.action == 'reset') {
+      if (task == null) return;
+      await _runBoardWrite(() => ResearchBoardWriter.resetTask(task.id));
+    } else {
+      final payload = result.payload;
+      if (payload == null) return;
+      await _runBoardWrite(
+        () => ResearchBoardWriter.putTask(payload),
+        okMessage: AppStrings.get(context, 'saved'),
+      );
+    }
+  }
+
+  // ── 看板编辑：定时提醒（按行改写 reminders 原文，保留注释/空行/隐藏行）──
+  Future<void> _openReminderEditor({
+    BoardReminder? reminder,
+    String? prefillTitle,
+  }) async {
+    if (_boardSaving) return;
+    if (reminder != null && reminder.isAuto) return; // 自动提醒只读
+    final result = await showReminderEditDialog(
+      context,
+      reminder: reminder,
+      prefillTitle: prefillTitle,
+    );
+    if (result == null || !mounted) return;
+
+    await _runBoardWrite(
+      () async {
+        final fresh = await ResearchBoardLoader.load();
+        final lines = fresh.remindersText.split('\n');
+
+        int locate() {
+          if (reminder == null) return -1;
+          final raw = reminder.rawLine.trim();
+          final i = lines.indexWhere((l) => l.trim() == raw);
+          if (i >= 0) return i;
+          // 行内容在外部改过了：只认行号兜底（避免删错行，必须仍含同一标题）
+          final idx = reminder.lineIndex;
+          if (idx >= 0 && idx < lines.length && lines[idx].contains(reminder.title)) {
+            return idx;
+          }
+          return -2;
+        }
+
+        String newText;
+        if (result.action == 'delete') {
+          final i = locate();
+          if (i < 0) {
+            return const BoardWriteResult(
+                ok: false, error: '该提醒已在工作台被修改，请刷新后重试');
+          }
+          lines.removeAt(i);
+          newText = lines.join('\n');
+        } else {
+          final line = ResearchBoardWriter.formatReminderLine(
+            when: result.when,
+            title: result.title,
+            note: result.note,
+            granOverride: result.granOverride,
+          );
+          if (reminder == null) {
+            var base = fresh.remindersText;
+            if (base.isNotEmpty && !base.endsWith('\n')) base = '$base\n';
+            newText = '$base$line\n';
+          } else {
+            final i = locate();
+            if (i < 0) {
+              return const BoardWriteResult(
+                  ok: false, error: '该提醒已在工作台被修改，请刷新后重试');
+            }
+            lines[i] = line;
+            newText = lines.join('\n');
+          }
+        }
+        return ResearchBoardWriter.saveRemindersText(newText);
+      },
+      okMessage: AppStrings.get(
+          context, result.action == 'delete' ? 'deleted' : 'saved'),
+    );
+  }
+
+  // ── 跨模块联动：看板 → 便签（复制为独立便签）──
+  void _copyBoardToNote(BoardDragPayload p) {
+    final title = p.title.trim();
+    final note = p.note.trim();
+    final text = note.isEmpty ? title : '$title\n$note';
+    if (text.trim().isEmpty) return;
+    context.read<LogProvider>().addLog(text.trim());
+  }
+
+  // ── 跨模块联动：便签 → 观察任务（复制为手动任务）──
+  Future<void> _copyNoteToTask(String noteText) async {
+    final lines = noteText.trim().split('\n');
+    final title = lines.first.trim();
+    if (title.isEmpty) return;
+    final rest = lines.skip(1).join('\n').trim();
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final payload = <String, dynamic>{
+      'id': 't-${now.microsecondsSinceEpoch.toRadixString(36)}',
+      'title': title,
+      'kind': 'manual',
+      'note': rest,
+      'due': '',
+      'owner': 'manual',
+      'source': '',
+      'interval': 3600,
+      'op': 'le',
+      'target': null,
+      'unit': '',
+      'created_at': '${now.year}-${two(now.month)}-${two(now.day)} '
+          '${two(now.hour)}:${two(now.minute)}:${two(now.second)}',
+    };
+    await _runBoardWrite(
+      () => ResearchBoardWriter.putTask(payload),
+      okMessage: AppStrings.get(context, 'saved'),
+    );
+  }
+
+  // ── 跨模块联动：便签 → 定时提醒（弹出新建框，预填标题）──
+  Future<void> _copyNoteToReminder(String noteText) async {
+    final lines = noteText.trim().split('\n');
+    final title = lines.first.trim();
+    if (title.isEmpty) return;
+    await _openReminderEditor(prefillTitle: title);
   }
 
   void _onProviderChanged() {
@@ -289,17 +460,80 @@ class _FloatingOverlayState extends State<FloatingOverlay> {
                   ResearchBoardPanel(
                     data: _board,
                     loading: _boardLoading,
+                    saving: _boardSaving,
                     collapsed: provider.boardCollapsed,
                     onToggleCollapsed: () =>
                         provider.setBoardCollapsed(!provider.boardCollapsed),
                     onRefresh: _loadBoard,
+                    onAddTask: () => _openTaskEditor(),
+                    onAddReminder: () => _openReminderEditor(),
+                    onEditTask: (t) => _openTaskEditor(task: t),
+                    onEditReminder: (r) => _openReminderEditor(reminder: r),
+                    onNoteDroppedOnTasks: _copyNoteToTask,
+                    onNoteDroppedOnReminders: _copyNoteToReminder,
                     // 给"观察任务 + 定时提醒"留够高度；窗口矮时面板内部滚动
                     maxBodyHeight: MediaQuery.sizeOf(context).height * 0.55,
                   ),
+                  // 便签区：可接收从看板拖来的任务/提醒（复制为新便签）
                   Expanded(
-                    child: provider.logs.isEmpty
-                        ? _buildEmptyState(context, provider, onPanel)
-                        : _buildLogList(context, provider, onPanel),
+                    child: DragTarget<BoardDragPayload>(
+                      onWillAcceptWithDetails: (d) =>
+                          d.data.title.trim().isNotEmpty ||
+                          d.data.note.trim().isNotEmpty,
+                      onAcceptWithDetails: (d) => _copyBoardToNote(d.data),
+                      builder: (ctx, candidate, rejected) {
+                        final hovering = candidate.isNotEmpty;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          decoration: hovering
+                              ? BoxDecoration(
+                                  color: const Color(0xFF4ADE80)
+                                      .withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: const Color(0xFF4ADE80)
+                                          .withValues(alpha: 0.75),
+                                      width: 1),
+                                )
+                              : null,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: provider.logs.isEmpty
+                                    ? _buildEmptyState(context, provider, onPanel)
+                                    : _buildLogList(context, provider, onPanel),
+                              ),
+                              if (hovering)
+                                Positioned(
+                                  top: 6,
+                                  left: 0,
+                                  right: 0,
+                                  child: Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xF215171B),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                            color: const Color(0xFF4ADE80)
+                                                .withValues(alpha: 0.7)),
+                                      ),
+                                      child: Text(
+                                        AppStrings.get(context, 'dropToCopyNote'),
+                                        style: const TextStyle(
+                                            color: Color(0xFF4ADE80),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),

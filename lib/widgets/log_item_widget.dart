@@ -177,6 +177,84 @@ class LogItemWidget extends StatelessWidget {
                 ),
               ),
             ),
+
+            // 4. 拖拽把手（hover 时出现）：拖到看板节上 → 复制为观察任务 / 定时提醒
+            Draggable<String>(
+              data: log.title,
+              feedback: _NoteDragFeedback(title: log.title),
+              childWhenDragging: Opacity(
+                opacity: 0.35,
+                child: _noteHandle(isLightBg, controlOpacity),
+              ),
+              child: Tooltip(
+                message: '${AppStrings.get(context, 'boardTitle')} · ${AppStrings.get(context, 'dropToTask')}',
+                waitDuration: const Duration(milliseconds: 700),
+                child: IgnorePointer(
+                  ignoring: !hovered,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 100),
+                    opacity: hovered ? 1 : 0,
+                    child: _noteHandle(isLightBg, controlOpacity),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _noteHandle(bool isLightBg, double controlOpacity) => SizedBox(
+        width: 16,
+        height: 28,
+        child: Icon(
+          Icons.drag_indicator,
+          size: 15,
+          color: (isLightBg ? Colors.black : Colors.white)
+              .withValues(alpha: (controlOpacity * 0.6).clamp(0.3, 0.8)),
+        ),
+      );
+}
+
+/// 便签拖出时的跟随小卡片
+class _NoteDragFeedback extends StatelessWidget {
+  const _NoteDragFeedback({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 220),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xF215171B),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFF93C5FD).withValues(alpha: 0.7)),
+          boxShadow: const [
+            BoxShadow(color: Colors.black45, blurRadius: 8, offset: Offset(0, 3))
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.sticky_note_2_outlined,
+                size: 13, color: Color(0xFF93C5FD)),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500),
+              ),
+            ),
           ],
         ),
       ),
